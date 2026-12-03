@@ -497,17 +497,11 @@ export function planWmsPackingSync(
     }
     // Planning-exkluderade rader återställs aldrig av WMS.
     if (existingRow.excluded && !existingRow.planning_excluded_at) patch.excluded = false;
-    if (Object.keys(patch).length > 0) {
-      // Aldrig skriva över packat arbete: minska aldrig under redan packat antal.
-      if (typeof patch.quantity_to_pack === 'number') {
-        const packed = existingRow.quantity_packed || 0;
-        if ((patch.quantity_to_pack as number) < packed) {
-          delete patch.quantity_to_pack;
-          conflictIds.push(existingRow.id);
-        }
-      }
-      if (Object.keys(patch).length > 0) updates.push({ id: existingRow.id, patch });
-    }
+    // Demand follows the accepted WMS snapshot, even below physical packing.
+    // Preserve quantity_packed and flag the excess for unpacking. Keeping the
+    // previous demand here silently resurrects products removed in Sales.
+    if (row.quantity < (existingRow.quantity_packed || 0)) conflictIds.push(existingRow.id);
+    if (Object.keys(patch).length > 0) updates.push({ id: existingRow.id, patch });
   }
 
   const staleIds: string[] = [];
@@ -516,8 +510,10 @@ export function planWmsPackingSync(
     if (row.wms_line_id && seen.has(row.wms_line_id)) continue;
     // Cutover rule: unscoped legacy Booking/Planning rows are stale once the
     // WMS snapshot for this booking has been resolved. Never delete packed work.
-    if ((row.quantity_packed || 0) > 0) conflictIds.push(row.id);
-    else staleIds.push(row.id);
+    if ((row.quantity_packed || 0) > 0) {
+      conflictIds.push(row.id);
+      if (row.quantity_to_pack !== 0) updates.push({ id: row.id, patch: { quantity_to_pack: 0 } });
+    } else staleIds.push(row.id);
   }
 
   return { inserts, updates, staleIds, conflictIds };

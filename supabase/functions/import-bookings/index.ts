@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { refreshAcceptedWmsPacking } from '../_shared/acceptedWmsPackingRefresh.ts';
 // Import bookings from external API - filters out bookings before 2026-01-01
 import { syncWarehouseEventsForBooking } from '../_shared/warehouseImportEvents.ts'
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
@@ -5191,7 +5192,7 @@ serve(async (req) => {
           // Fetch newly created products (tenant-scoped)
           const { data: newProducts, error: newProductsError } = await supabase
             .from('booking_products')
-            .select('id, name, quantity')
+            .select('id, name, quantity, sync_key')
             .eq('booking_id', bookingData.id)
             .eq('organization_id', organizationId);
 
@@ -5201,11 +5202,12 @@ serve(async (req) => {
           }
 
           if (newProducts && newProducts.length > 0) {
+            const salesProducts = withoutWmsProjectionRows(newProducts);
             const reconnectResult = await reconnectPackingListItems(
               supabase,
               packingIdForReconnection,
               oldProductsForReconnection,
-              newProducts,
+              salesProducts,
               {
                 completeness: productCompleteness,
                 organizationId,
@@ -5222,7 +5224,7 @@ serve(async (req) => {
             
             // Create packing list items for NEW products that didn't exist before
             const oldProductNames = new Set(oldProductsForReconnection.map((p: any) => (p.name || '').trim().toLowerCase()));
-            const newProductsToAdd = newProducts.filter(p => !oldProductNames.has((p.name || '').trim().toLowerCase()));
+            const newProductsToAdd = salesProducts.filter(p => !oldProductNames.has((p.name || '').trim().toLowerCase()));
             
             if (newProductsToAdd.length > 0) {
               console.log(`[Packing Reconnect] Creating ${newProductsToAdd.length} new packing list items`);
@@ -5237,7 +5239,7 @@ serve(async (req) => {
               
               const { error: insertError } = await supabase
                 .from('packing_list_items')
-                .insert(newPackingItems);
+                .upsert(newPackingItems, { onConflict: 'packing_id,booking_product_id', ignoreDuplicates: true });
               
               if (insertError) {
                 console.error(`[Packing Reconnect] Error creating new packing list items:`, insertError);
@@ -5291,6 +5293,18 @@ serve(async (req) => {
             results.failed++;
           } else if (packingResult.created) {
             results.packing_projects_created++;
+          }
+
+          if (!packingResult.error && packingResult.packingId) {
+            assertLeaseOwned('accepted_wms_packing_refresh');
+            const refreshed = await refreshAcceptedWmsPacking(supabase, {
+              bookingId: bookingData.id, organizationId, packingId: packingResult.packingId,
+              productsAllowed: bookingProductScope.productsAllowed, status: bookingData.status,
+            });
+            if (refreshed.error) {
+              results.errors.push({ booking_id: bookingData.id, error: `wms_packing_refresh_failed:${refreshed.error}` });
+              results.failed++;
+            }
           }
 
           // A confirmed booking must never finish with an empty packing shell.

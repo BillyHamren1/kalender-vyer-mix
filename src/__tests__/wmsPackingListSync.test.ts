@@ -191,7 +191,7 @@ describe('planWmsPackingSync', () => {
     expect(plan.staleIds).toHaveLength(0);
   });
 
-  it('uppdaterar antal men aldrig under redan packat antal', () => {
+  it('uppdaterar behov även under packat antal utan att skriva över packningen', () => {
     const rows = flattenWmsPackingLines(wmsBody);
     const plan = planWmsPackingSync(rows, [
       { id: 'a', wms_line_id: 'l1', quantity_to_pack: 4, quantity_packed: 0, manual_name: 'Vägg 3m', excluded: false },
@@ -200,7 +200,7 @@ describe('planWmsPackingSync', () => {
     ], CTX);
     expect(plan.updates).toEqual([
       { id: 'a', patch: { quantity_to_pack: 6 } },
-      { id: 'b', patch: { notes: 'Paketmedlem i: Tältpaket' } },
+      { id: 'b', patch: { quantity_to_pack: 2, notes: 'Paketmedlem i: Tältpaket' } },
       { id: 'c', patch: { notes: 'Paketmedlem i: Tältpaket' } },
     ]);
   });
@@ -209,7 +209,10 @@ describe('planWmsPackingSync', () => {
     const rows = flattenWmsPackingLines({ lines: [{ line_id: 'l1', name: 'Test', required_qty: 2 }] });
     const plan = planWmsPackingSync(rows, [{ id: 'packed', wms_line_id: 'l1', manual_name: 'Test', quantity_to_pack: 10, quantity_packed: 5 }], CTX);
     expect(plan.conflictIds).toEqual(['packed']);
-    expect(plan.updates).toEqual([]);
+    expect(plan.updates).toEqual([{ id: 'packed', patch: { quantity_to_pack: 2 } }]);
+    const replay = planWmsPackingSync(rows, [{ id: 'packed', wms_line_id: 'l1', manual_name: 'Test', quantity_to_pack: 2, quantity_packed: 5 }], CTX);
+    expect(replay.updates).toEqual([]);
+    expect(replay.conflictIds).toEqual(['packed']);
   });
 
   it('retires unscoped legacy rows on cutover and flags packed rows as conflicts', () => {
@@ -227,6 +230,7 @@ describe('planWmsPackingSync', () => {
     ], CTX);
     expect(plan.staleIds).toEqual(['gone']);
     expect(plan.conflictIds).toEqual(['packed']);
+    expect(plan.updates).toContainEqual({ id: 'packed', patch: { quantity_to_pack: 0 } });
   });
 
   it('bevarar Lager-override över ny Booking/default-projektion', () => {
