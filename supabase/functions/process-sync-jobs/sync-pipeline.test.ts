@@ -15,16 +15,23 @@ const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const WEBHOOK_SECRET = Deno.env.get("WEBHOOK_SECRET")!;
 const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") || Deno.env.get("VITE_SUPABASE_PUBLISHABLE_KEY")!;
 
+// Never run legacy mutating tests against a remote Supabase project.
+if (Deno.env.get("GATE_ALLOW_MUTATIONS") !== "true" || Deno.env.get("GATE_ENV") !== "local" ||
+    !["localhost", "127.0.0.1", "[::1]"].includes(new URL(SUPABASE_URL).hostname)) {
+  throw new Error("Sync pipeline tests require an explicitly opted-in local disposable database");
+}
 const supabase = createClient(SUPABASE_URL, SERVICE_ROLE_KEY);
 
-const TEST_ORG_ID = "f5e5cade-f08b-4833-a105-56461f15b191";
+const TEST_ORG_ID = Deno.env.get("GATE_ORG_A");
+if (!TEST_ORG_ID) throw new Error("GATE_ORG_A must identify a seeded local test organization");
 const TEST_BOOKING_PREFIX = "__test_sync_";
 
 // Helper: clean up test data
 async function cleanup(bookingId: string) {
-  await supabase.from("booking_sync_jobs").delete().eq("booking_id", bookingId);
-  await supabase.from("calendar_events").delete().eq("booking_id", bookingId);
-  await supabase.from("bookings").delete().eq("id", bookingId);
+  for (const [table, column] of [["booking_sync_jobs", "booking_id"], ["calendar_events", "booking_id"], ["bookings", "id"]]) {
+    const { error } = await supabase.from(table).delete().eq(column, bookingId).eq("organization_id", TEST_ORG_ID);
+    assert(!error, "Scoped test cleanup failed: " + table);
+  }
 }
 
 // ─── Test A: Intake creates pending sync job ─────────────────────────────────
@@ -101,7 +108,7 @@ Deno.test("Test B — process-sync-jobs processes queued job", async () => {
     assertEquals(res.status, 200);
     assert(body.processed_jobs >= 1, "Worker must process at least 1 job");
 
-    // 3. Verify job status changed (completed or failed — both prove worker ran)
+    // 3. A failed delivery is not evidence of successful synchronization.
     const { data: updated } = await supabase
       .from("booking_sync_jobs")
       .select("status, attempts, processed_at")
@@ -110,8 +117,8 @@ Deno.test("Test B — process-sync-jobs processes queued job", async () => {
 
     assertExists(updated);
     assert(
-      updated.status === "completed" || updated.status === "failed",
-      `Job should be completed or failed, got: ${updated.status}`
+      updated.status === "completed",
+      `Job should be completed, got: ${updated.status}`
     );
     assert(updated.attempts >= 1, "Attempts should be >= 1");
     assertExists(updated.processed_at, "processed_at must be set");
@@ -121,7 +128,7 @@ Deno.test("Test B — process-sync-jobs processes queued job", async () => {
 });
 
 // ─── Test C: Exact time update — no duplication ──────────────────────────────
-Deno.test("Test C — calendar event updates on time change, no duplicates", async () => {
+Deno.test("Test C — database-only calendar update (not end-to-end)", async () => {
   const bookingId = `${TEST_BOOKING_PREFIX}time_${Date.now()}`;
   const sourceDate = "2026-04-15";
 
@@ -172,7 +179,7 @@ Deno.test("Test C — calendar event updates on time change, no duplicates", asy
 });
 
 // ─── Test D: Stable identity — start_time ≠ identity ────────────────────────
-Deno.test("Test D — event identity is (booking_id, event_type, source_date), not start_time", async () => {
+Deno.test("Test D — database-only stable identity (not end-to-end)", async () => {
   const bookingId = `${TEST_BOOKING_PREFIX}identity_${Date.now()}`;
   const sourceDate = "2026-05-20";
 
