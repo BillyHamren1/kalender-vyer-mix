@@ -7,7 +7,7 @@
  *   2. Validate required fields (booking_id, organization_id)
  *   3. Validate event_type / payload shape
  *   4. Insert a persistent sync job into booking_sync_jobs
- *   5. Return clear success/failure response
+ *   5. Return acceptance or the revision-bound applied delivery status
  *
  * This function MUST NOT contain any Planning business logic.
  * It does NOT call import-bookings directly (no fire-and-forget).
@@ -33,6 +33,9 @@ const VALID_EVENT_TYPES = [
   'booking.offer',
   'booking.created',
 ] as const
+
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const timestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/i
 
 async function wakeSyncWorker(
   supabaseUrl: string,
@@ -129,6 +132,46 @@ serve(async (req) => {
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
     const supabase = createClient(supabaseUrl, serviceRoleKey)
 
+    if (body.action === 'delivery_status') {
+      const { event_id, job_id, source_updated_at } = body
+      if (typeof booking_id !== 'string'
+        || typeof organization_id !== 'string' || !uuid.test(organization_id)
+        || typeof event_id !== 'string' || !event_id.trim() || event_id.length > 128
+        || typeof job_id !== 'string' || !uuid.test(job_id)
+        || typeof source_updated_at !== 'string' || !timestamp.test(source_updated_at)
+        || !Number.isFinite(Date.parse(source_updated_at))) {
+        return new Response(
+          JSON.stringify({ error: 'invalid_delivery_identity' }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        )
+      }
+
+      const { data: status, error } = await supabase.rpc('get_booking_delivery_status', {
+        p_organization_id: organization_id,
+        p_booking_id: booking_id,
+        p_event_id: event_id,
+        p_job_id: job_id,
+        p_source_updated_at: source_updated_at,
+      })
+      if (error) {
+        console.error('[receive-booking] delivery status lookup failed', error.code)
+        return new Response(
+          JSON.stringify({ error: 'delivery_status_unavailable' }),
+          { status: 503, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        )
+      }
+      if (!status) {
+        return new Response(
+          JSON.stringify({ error: 'delivery_not_found' }),
+          { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        )
+      }
+      return new Response(
+        JSON.stringify({ success: true, organization_id, booking_id, event_id, job_id, source_updated_at, status }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      )
+    }
+
     // Normalize event_type so legacy "booking_updated" and new
     // "booking.updated" coalesce into the same logical bucket.
     const normalizedEventType = normalizeBookingSyncEvent(event_type)
@@ -165,6 +208,12 @@ serve(async (req) => {
 
     const job = Array.isArray(enqueueRows) ? enqueueRows[0] : enqueueRows
     if (enqueueError || !job?.job_id) {
+      if (enqueueError?.code === '22023') {
+        return new Response(
+          JSON.stringify({ error: 'delivery_revision_conflict' }),
+          { status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        )
+      }
       console.error('[receive-booking] Failed to create sync job', JSON.stringify({
         booking_id,
         organization_id,
@@ -198,7 +247,9 @@ serve(async (req) => {
 
     // Every accepted Booking change should become visible immediately.
     // The durable queue and cron still guarantee recovery if this wake fails.
-    EdgeRuntime.waitUntil(wakeSyncWorker(supabaseUrl, serviceRoleKey, job.job_id))
+    if (job.receipt !== 'full_replay' || job.job_status === 'pending') {
+      EdgeRuntime.waitUntil(wakeSyncWorker(supabaseUrl, serviceRoleKey, job.job_id))
+    }
 
     return new Response(
       JSON.stringify({
@@ -210,6 +261,7 @@ serve(async (req) => {
         priority: job.job_priority,
         coalesced: job.coalesced,
         status: job.job_status,
+        ...(delivery.scope === 'full' ? { delivery_status_version: 1 } : {}),
       }),
       { status: 202, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     )

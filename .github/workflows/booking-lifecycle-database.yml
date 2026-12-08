@@ -33,6 +33,26 @@ jobs:
       - name: Economy cache generations and tenant isolation
         run: |
           cat supabase/tests/economy-cache-refresh.setup.sql supabase/migrations/20261021064506_economy_cache_refresh_generation.sql supabase/tests/economy-cache-refresh.assert.sql | docker exec -i lifecycle-pg psql -U postgres -v ON_ERROR_STOP=1
+      - name: Applied booking receipts and delivery retries
+        shell: bash
+        run: |
+          docker exec lifecycle-pg createdb -U postgres booking_receipts
+          cat \
+            supabase/tests/booking-delivery-receipt.setup.sql \
+            supabase/migrations/20260327133559_3802bdba-aa05-4e35-af7e-2c7234a7781d.sql \
+            supabase/migrations/20260729075302_4fc24d20-a9fd-4084-872b-2860397fbe93.sql \
+            supabase/migrations/20260729081853_bfef00f8-0a1d-4d6d-9706-18c4495533a0.sql \
+            supabase/migrations/20260804215617_d58c4454-3d2e-4920-94da-c838a1406168.sql \
+            supabase/migrations/20260813224629_2143f24d-bb1a-4b06-b459-121ee69f1486.sql \
+            supabase/migrations/20260907105835_prioritize_booking_sync_and_recover_queue.sql \
+            supabase/migrations/20260907113642_replay_booking_events_received_in_flight.sql \
+            supabase/migrations/20260915092500_supersede_retryable_booking_sync.sql \
+            supabase/migrations/20261125192425_6e0c7a6b-db39-466c-91a9-ee28b0152e4c.sql \
+            supabase/migrations/20261125193622_82176a2c-c443-43d3-858b-6fb36f1453db.sql \
+            supabase/migrations/20261125194422_6505cbbb-acb8-4140-94e9-6be22cd64ba2.sql \
+            supabase/migrations/20261208151400_operations_booking_delivery_status.sql \
+            scripts/sync-e2e/08_booking_delivery_receipt.sql |
+            docker exec -i lifecycle-pg psql -U postgres -d booking_receipts -v ON_ERROR_STOP=1
       - run: npm ci
       - name: Targeted economy refresh dispatch regressions
         run: npx vitest run src/test/economyCacheRefreshDispatch.test.ts
