@@ -3902,7 +3902,7 @@ serve(async (req) => {
           );
           // Warehouse is part of the application receipt, including unchanged/retry paths.
           // Additions returned above: they never acquire calendar copies.
-          if (res.ok && res.applied !== false && bookingData.status === 'CONFIRMED') {
+          if (res.ok && canMutateCalendar(calendarSyncCtx).allowed && bookingData.status === 'CONFIRMED') {
             assertLeaseOwned('warehouse_events');
             results.warehouse_events_created += await syncWarehouseEventsForBooking(supabase, bookingData, organizationId);
           }
