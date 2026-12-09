@@ -75,7 +75,7 @@ const EventCard: React.FC<{ info: EventContentArg }> = ({ info }) => {
   const phaseContext = optionalText(props.phaseContext);
   const isTransport = props.isTransport === true;
   const isUnstaffed = !isTransport && Number(props.crewCount || 0) === 0;
-  const changed = props.has_source_changes === true && props.manually_adjusted !== true;
+  const changed = props.has_source_changes === true;
 
   return (
     <div title={`${activityLabel} · ${bookingTitle || info.event.title} · ${timeLabel || info.timeText}`} className={`warehouse-fc-event ${getEventCardClass(activityType)} ${changed ? 'warehouse-fc-event--changed' : ''}`}>
@@ -85,6 +85,9 @@ const EventCard: React.FC<{ info: EventContentArg }> = ({ info }) => {
         {bookingNumber && <span className="ml-auto truncate tabular-nums">{bookingNumber}</span>}
       </div>
       <div className="warehouse-fc-event__title">{displayTitle}</div>
+      {changed && <div className="warehouse-fc-event__warning" title={optionalText(props.change_details)}>
+        {optionalText(props.change_details) || 'Bokningsdatum ändrat – kontrollera lagerplanen'}
+      </div>}
       {phaseContext && <div className="warehouse-fc-event__phase">{phaseContext}</div>}
       <div className="warehouse-fc-event__meta">
         <span>{timeLabel || info.timeText}</span>
@@ -245,6 +248,7 @@ const WarehouseWorkCalendar: React.FC<Props> = ({
                   const props = extendedPropsOf(event.extendedProps);
                   const eventType = event.eventType || 'internal_task';
                   const isTransport = props.isTransport === true;
+                  const changed = props.has_source_changes === true;
                   const unstaffed = !isTransport && Number(props.crewCount || 0) === 0;
                   const activityLabel = optionalText(props.warehouseActivityLabel);
                   const bookingTitle = optionalText(props.bookingTitle);
@@ -273,6 +277,9 @@ const WarehouseWorkCalendar: React.FC<Props> = ({
                         <span className="mt-0.5 block truncate text-sm font-medium">
                           {bookingTitle || event.title}
                         </span>
+                        {changed && <div className="warehouse-fc-event__warning" title={optionalText(props.change_details)}>
+                          {optionalText(props.change_details) || 'Bokningsdatum ändrat – kontrollera lagerplanen'}
+                        </div>}
                         {phaseContext && (
                           <span className="mt-0.5 block truncate text-xs text-muted-foreground">
                             {phaseContext}

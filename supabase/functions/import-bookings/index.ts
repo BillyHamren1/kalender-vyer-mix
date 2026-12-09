@@ -3846,7 +3846,6 @@ serve(async (req) => {
         // Calendar reconciliation is now fully deterministic (handled later in the pipeline).
         // Recovery flags for warehouse and products still needed.
         let needsCalendarRecovery = false; // kept for variable reference compatibility
-        let needsWarehouseRecovery = false;
         let needsProductRecovery = false;
 
         // STEG 3D: explicit completeness från Booking-kontraktet (fail-closed).
@@ -3901,6 +3900,12 @@ serve(async (req) => {
           const res = await reconcileCalendarEvents(
             supabase, bookingData, organizationId, results, calendarPrev, calendarSyncCtx,
           );
+          // Warehouse is part of the application receipt, including unchanged/retry paths.
+          // Additions returned above: they never acquire calendar copies.
+          if (res.ok && canMutateCalendar(calendarSyncCtx).allowed && bookingData.status === 'CONFIRMED') {
+            assertLeaseOwned('warehouse_events');
+            results.warehouse_events_created += await syncWarehouseEventsForBooking(supabase, bookingData, organizationId);
+          }
           if (res.ok && res.applied !== false && calendarBaselineUsed) {
             await clearCalendarBaseline(supabase, { organizationId, bookingId: bookingData.id, baseline: calendarBaselineUsed });
             calendarBaselineUsed = null;
@@ -3930,31 +3935,6 @@ serve(async (req) => {
           if (bookingData.status === 'CONFIRMED') {
             // Calendar recovery is handled by deterministic reconciliation below — no check needed here
 
-            // Check if warehouse events are missing or outdated
-            const { data: existingWhEvents, error: whCheckError } = await supabase
-              .from('warehouse_calendar_events')
-              .select('id, source_rig_date, source_event_date, source_rigdown_date')
-              .eq('booking_id', existingBooking.id)
-              .eq('organization_id', bookingData.organization_id)
-              .limit(1);
-            
-            if (!whCheckError) {
-              // Recovery needed if no warehouse events exist
-              if (!existingWhEvents || existingWhEvents.length === 0) {
-                needsWarehouseRecovery = true;
-                console.log(`Booking ${bookingData.id} is CONFIRMED but has NO warehouse events - will recover`);
-              } else {
-                // Check if warehouse events have outdated source dates
-                const whEvent = existingWhEvents[0];
-                if (whEvent.source_rig_date !== bookingData.rigdaydate ||
-                    whEvent.source_event_date !== bookingData.eventdate ||
-                    whEvent.source_rigdown_date !== bookingData.rigdowndate) {
-                  needsWarehouseRecovery = true;
-                  console.log(`Booking ${bookingData.id} warehouse events have outdated dates - will recover`);
-                }
-              }
-            }
-            
             // Check if products need recovery (accessories missing parent_product_id or missing new metadata columns)
             const { data: existingProductsAll, error: productCheckError } = await supabase
               .from('booking_products')
@@ -4077,7 +4057,7 @@ serve(async (req) => {
             ];
           }
 
-          if (!hasChanged && !statusChanged && !needsCalendarRecovery && !needsWarehouseRecovery && !needsProductRecovery && !needsProductUpdate) {
+          if (!hasChanged && !statusChanged && !needsCalendarRecovery && !needsProductRecovery && !needsProductUpdate) {
             console.log(`No changes detected for ${bookingData.id}, skipping update`)
             
             // Backfill economics_data if it's missing in DB but present in external API
@@ -4114,29 +4094,8 @@ serve(async (req) => {
             continue; // SKIP UPDATE - NO CHANGES
           }
           
-          // If only warehouse recovery is needed, sync now and continue
-          if (!hasChanged && !statusChanged && !needsCalendarRecovery && needsWarehouseRecovery && !needsProductRecovery) {
-            console.log(`Only warehouse recovery needed for ${bookingData.id}`);
-            assertLeaseOwned('warehouse_events');
-            const warehouseEventsCreated = bookingGroup.kind === 'addition' ? 0 : await syncWarehouseEventsForBooking(supabase, bookingData, organizationId);
-            results.warehouse_events_created += warehouseEventsCreated;
-            // Sync all attachments with shared dedup
-            assertLeaseOwned('attachments');
-            assertLeaseOwned('attachments');
-        await syncAllAttachments(
-              supabase, bookingData.id,
-              externalBooking,
-              results,
-              organizationId
-            );
-            results.imported++;
-            // Always reconcile calendar even for warehouse-only recovery
-            await runCalendarReconcile();
-            continue;
-          }
-          
           // If only product recovery is needed, clear products and reimport
-          if (!hasChanged && !statusChanged && !needsCalendarRecovery && !needsWarehouseRecovery && needsProductRecovery) {
+          if (!hasChanged && !statusChanged && !needsCalendarRecovery && needsProductRecovery) {
             // GUARD: never wipe local products when external payload is empty.
             const recoveryExternalCount = Array.isArray(externalBooking.products) ? externalBooking.products.length : 0;
             if (recoveryExternalCount === 0) {
@@ -5267,23 +5226,6 @@ serve(async (req) => {
             await runCalendarReconcile();
 
         if (bookingData.status === 'CONFIRMED') {
-          // Sync warehouse calendar events for confirmed bookings with dates
-          // Guard: only sync if booking is new, dates changed, or status just became CONFIRMED
-          // This prevents duplicate events when only products change (needsProductUpdate=true)
-          const isNewBooking = !existingBooking;
-          const justConfirmed = existingBooking
-            ? (existingBooking.status !== 'CONFIRMED' && bookingData.status === 'CONFIRMED')
-            : false;
-          if ((isNewBooking || needsWarehouseRecovery || justConfirmed) &&
-              (bookingData.rigdaydate || bookingData.eventdate || bookingData.rigdowndate)) {
-            console.log(`[Warehouse Sync] Syncing events for ${bookingData.id} (isNew=${isNewBooking}, needsRecovery=${needsWarehouseRecovery}, justConfirmed=${justConfirmed})`);
-            assertLeaseOwned('warehouse_events');
-            const warehouseEventsCreated = bookingGroup.kind === 'addition' ? 0 : await syncWarehouseEventsForBooking(supabase, bookingData, organizationId);
-            results.warehouse_events_created += warehouseEventsCreated;
-          } else {
-            console.log(`[Warehouse Sync] Skipping for ${bookingData.id} - dates unchanged and not new/justConfirmed`);
-          }
-          
           // Create packing project for confirmed bookings (STEG 3F: gated + partial-safe)
           assertLeaseOwned('packing_projection');
           const packingResult = await createPackingForBooking(supabase, bookingData, organizationId, projectionSyncCtx);

@@ -36,31 +36,26 @@ describe('warehouse import Stockholm contract', () => {
     expect(events.find(e => e.event_type === 'inventory_2026-10-24')!.start_time).toBe('2026-10-25T07:00:00.000Z');
     expect(buildWarehouseImportEvents({id:'booking'},'org')).toEqual([]);
   });
-  it('import/reimport preserves every existing plan, including flags erased by legacy imports', async () => {
-    const rows = new Map<string, any>();
-    const client = { from: () => ({upsert: (events: any[], options: any) => ({ select: async () => {
-      expect(options.ignoreDuplicates).toBe(true);
-      expect(options.onConflict).toBe('organization_id,booking_id,event_type');
-      const inserted: any[] = [];
-      for (const e of events) {
-        const key = `${e.organization_id}/${e.booking_id}/${e.event_type}`;
-        if (!rows.has(key)) { rows.set(key,{...e}); inserted.push({id:key}); }
-      }
-      return {data:inserted,error:null};
-    }})})};
-    expect(await syncWarehouseEventsForBooking(client,booking('2026-07-01'),'org')).toBe(6);
-    for (const [i,e] of [...rows.values()].entries()) {
-      e.start_time = '2026-07-01T12:00:00Z';
-      e.manually_adjusted = i === 0; e.viewed = i === 1;
-      e.warehouse_project_task_id = i === 2 ? 'approved-task' : null;
-    }
-    const before = structuredClone([...rows.values()]);
-    expect(await syncWarehouseEventsForBooking(client,booking('2026-11-01'),'org')).toBe(0);
-    expect([...rows.values()]).toEqual(before);
-    expect(await syncWarehouseEventsForBooking(client,booking('2026-07-01'),'other-org')).toBe(6);
+  it('passes canonical dates and all moments to the atomic tenant-scoped reconciler', async () => {
+    const client = { rpc: async (name: string, args: any) => {
+      expect(name).toBe('reconcile_warehouse_import_events');
+      expect(args.p_organization_id).toBe('org');
+      expect(args.p_booking_id).toBe('booking');
+      expect(args.p_source_dates.rigdaydate).toBe('2026-07-01');
+      expect(args.p_events).toHaveLength(6);
+      return {data: 6, error: null};
+    }};
+    expect(await syncWarehouseEventsForBooking(client, booking('2026-07-01'), 'org')).toBe(6);
+  });
+  it('reconciles an empty set when dates are removed', async () => {
+    const client = {rpc: async (_: string, args: any) => {
+      expect(args.p_events).toEqual([]);
+      return {data: 0, error: null};
+    }};
+    expect(await syncWarehouseEventsForBooking(client, {id:'booking'}, 'org')).toBe(0);
   });
   it('does not report failed persistence as success', async () => {
-    const client = {from:()=>({upsert:()=>({select:async()=>({error:{message:'offline'}})})})};
+    const client = {rpc:async()=>({error:{message:'offline'}})};
     await expect(syncWarehouseEventsForBooking(client,booking('2026-07-01'),'org')).rejects.toThrow('offline');
   });
 });
