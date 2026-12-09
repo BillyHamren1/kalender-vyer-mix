@@ -424,22 +424,34 @@ export async function updateWarehouseCalendarEvent(
 
 // Fetch warehouse events for a date range
 export async function fetchWarehouseEvents(startDate: string, endDate: string, organizationId?: string | null) {
-  let query = supabase
-    .from('warehouse_calendar_events')
-    .select('*')
-    .lt('start_time', /^\d{4}-\d{2}-\d{2}$/.test(endDate) ? warehouseDayBounds(endDate).start : endDate)
-    .gt('end_time', /^\d{4}-\d{2}-\d{2}$/.test(startDate) ? warehouseDayBounds(startDate).start : startDate)
-    .order('start_time', { ascending: true });
-
-  if (organizationId) query = query.eq('organization_id', organizationId);
-  const { data, error } = await query;
-  
-  if (error) {
-    console.error('[WarehouseCalendar] Error fetching events:', error);
-    throw error;
+  if (!organizationId) return [];
+  const events: any[] = [];
+  // Paginate the bounded window so a busy calendar cannot silently drop jobs.
+  for (let offset = 0; ; offset += 500) {
+    const { data, error } = await supabase.from('warehouse_calendar_events').select('*')
+      .eq('organization_id', organizationId)
+      .lt('start_time', /^\d{4}-\d{2}-\d{2}$/.test(endDate) ? warehouseDayBounds(endDate).start : endDate)
+      .gt('end_time', /^\d{4}-\d{2}-\d{2}$/.test(startDate) ? warehouseDayBounds(startDate).start : startDate)
+      .order('start_time', { ascending: true }).order('id', { ascending: true })
+      .range(offset, offset + 499);
+    if (error) throw error;
+    events.push(...(data || []));
+    if ((data || []).length < 500) break;
   }
-  
-  return data || [];
+  const bookingIds = [...new Set(events.map(e => e.booking_id).filter(Boolean))];
+  const inactive = new Set<string>();
+  for (let offset = 0; offset < bookingIds.length; offset += 200) {
+    const { data, error } = await supabase.from('bookings').select('id,status')
+      .eq('organization_id', organizationId).in('id', bookingIds.slice(offset, offset + 200));
+    if (error) throw error;
+    for (const booking of data || []) {
+      if (['CANCELLED', 'CANCELED', 'AVBOKAD', 'ARCHIVED', 'ARKIVERAD'].includes(String(booking.status).toUpperCase())) {
+        inactive.add(booking.id);
+      }
+    }
+  }
+  // Keep the stored history and crew links; exclude only from the active calendar.
+  return events.filter(event => !inactive.has(event.booking_id));
 }
 
 // Sync all existing bookings to warehouse calendar (for initial setup)

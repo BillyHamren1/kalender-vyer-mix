@@ -141,17 +141,21 @@ export function buildWarehouseImportEvents(booking: any, orgId: string) {
   return events;
 }
 
-/** Suggestions are insert-only. An existing row belongs to warehouse planning.
- * ON CONFLICT DO NOTHING also protects edits concurrent with reimport.
- * Historical timezone repairs require a separate reviewed correction; importing
- * must never infer ownership from flags which older imports reset to false.
+/** One atomic, tenant-scoped reconcile. The database preserves warehouse-owned
+ * plans and records source changes; failures propagate to the delivery receipt.
  */
 export async function syncWarehouseEventsForBooking(supabase: any, booking: any, orgId: string): Promise<number> {
   const events = buildWarehouseImportEvents(booking, orgId);
-  if (!events.length) return 0;
-  const { data, error } = await supabase.from('warehouse_calendar_events')
-    .upsert(events, { onConflict: 'organization_id,booking_id,event_type', ignoreDuplicates: true })
-    .select('id');
+  const { data, error } = await supabase.rpc('reconcile_warehouse_import_events', {
+    p_organization_id: orgId,
+    p_booking_id: booking.id,
+    p_source_dates: {
+      rigdaydate: booking.rigdaydate || null,
+      eventdate: booking.eventdate || null,
+      rigdowndate: booking.rigdowndate || null,
+    },
+    p_events: events,
+  });
   if (error) throw new Error(`Warehouse import failed: ${error.message}`);
-  return data?.length ?? 0;
+  return data ?? 0;
 }

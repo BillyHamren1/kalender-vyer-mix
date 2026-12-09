@@ -111,14 +111,14 @@ export function useWarehouseCalendarEvents({ currentDate, view, enabled = true }
       
       // Count events with changes
       const changedCount = (data as WarehouseEvent[]).filter(
-        (event) => event.has_source_changes && !event.manually_adjusted,
+        (event) => event.has_source_changes,
       ).length;
       setChangedEventsCount(changedCount);
       
       if (changedCount > 0) {
         toast({
-          title: "Ändringar från personalplanering",
-          description: `${changedCount} händelse(r) har ändrats i personalplaneringen`,
+          title: "Bokningsdatum ändrade",
+          description: `${changedCount} lagerjobb behöver kontrolleras efter en bokningsändring`,
           variant: "destructive"
         });
       }

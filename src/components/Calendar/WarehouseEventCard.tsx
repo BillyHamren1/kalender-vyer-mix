@@ -39,7 +39,7 @@ export function WarehouseEventCard({ event, onClick, compact = false }: Warehous
   const backgroundColor = WAREHOUSE_EVENT_COLORS[event.event_type];
   const label = WAREHOUSE_EVENT_LABELS[event.event_type];
   
-  const hasChanges = event.has_source_changes && !event.manually_adjusted;
+  const hasChanges = event.has_source_changes;
   
   const startTime = format(new Date(event.start_time), 'HH:mm');
   const endTime = format(new Date(event.end_time), 'HH:mm');

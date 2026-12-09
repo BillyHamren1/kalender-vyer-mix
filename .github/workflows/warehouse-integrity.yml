@@ -28,6 +28,8 @@ jobs:
           src/__tests__/warehouseTaskAccess.test.ts
           src/services/__tests__/warehouseAssignmentsIntegrity.test.ts
           src/lib/warehouse/warehouseWorkEvents.test.ts
+          src/lib/warehouse/warehouseImportEvents.test.ts
+          src/services/__tests__/warehouseCalendarVisibility.test.ts
           src/lib/warehouse/personnelIntervals.test.ts
           src/features/time-v2/__tests__/lagerProjection.test.ts
           src/components/warehouse-ops/__tests__/QuickAssignStaffPopover.test.tsx
@@ -53,3 +55,7 @@ jobs:
         run: node scripts/test-wms-cron.mjs
 
 
+      - name: Verify warehouse date reconciliation
+        env:
+          PGLITE_MODULE: /tmp/warehouse-sql/node_modules/@electric-sql/pglite/dist/index.js
+        run: node scripts/test-warehouse-reconcile.mjs
