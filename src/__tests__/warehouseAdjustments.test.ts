@@ -8,7 +8,7 @@ const operationId = '44444444-4444-4444-8444-444444444444';
 const version = '2026-12-10T12:00:00Z';
 const eligibility = { eligible: true, basis: 'final_invoice', sourceVersion: version, verifiedAt: version };
 const source = () => ({ found: true, booking_id: bookingId, organization_id: organizationId, source_updated_at: version,
-  booking: { id: bookingId, inventory_reservation_id: reservationId, warehouse_adjustment_eligibility: eligibility } });
+  booking: { id: bookingId, inventory_reservation_id: reservationId, warehouse_adjustment_eligibility: { ...eligibility } } });
 const projection = () => ({ schema: 'warehouse-adjustments.v1', organizationId, bookingId, reservationId, revision: 1,
   sourceVersion: version, lines: [{ sourceLineId: 'line', parentSourceLineId: null, itemTypeId: reservationId, packageId: null, label: 'Vägg', quantity: 2 }], history: [], conflict: null });
 const command = () => ({ action: 'command', bookingId, operationId, expectedRevision: 1, expectedSourceVersion: version,

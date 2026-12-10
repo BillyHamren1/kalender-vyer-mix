@@ -72,4 +72,25 @@ describe('warehouse adjustment user flow', () => {
     expect((screen.getByLabelText('Antal Vit vägg') as HTMLInputElement).disabled).toBe(true);
     expect(mocks.save).not.toHaveBeenCalled();
   });
+  it('replaces package walls while preserving the explicit parent and omitting prices', async () => {
+    mocks.read.mockResolvedValue({ ...data(), projection: { ...data().projection, lines: [
+      { sourceLineId: 'tent', parentSourceLineId: null, packageId: 'package', label: 'Tält 6x6', quantity: 1 },
+      { sourceLineId: 'wall', parentSourceLineId: 'tent', packageId: null, label: 'Vit vägg', quantity: 2 },
+    ] } });
+    mocks.search.mockResolvedValue({ items: [{ id: '55555555-5555-4555-8555-555555555555', name: 'Fönstervägg' }] });
+    await open();
+    await screen.findByText('Tillhör: Tält 6x6');
+    fireEvent.change(screen.getByLabelText('Antal Vit vägg'), { target: { value: '0' } });
+    fireEvent.change(screen.getByLabelText('Sök artikel'), { target: { value: 'Fönster' } });
+    fireEvent.click(screen.getByText('Sök')); fireEvent.click(await screen.findByText('Fönstervägg'));
+    fireEvent.change(screen.getByLabelText('Antal ny Fönstervägg'), { target: { value: '2' } });
+    fireEvent.change(screen.getByLabelText('Tillhör paket för Fönstervägg'), { target: { value: 'tent' } });
+    fireEvent.change(screen.getByLabelText('Orsak till lagerjustering'), { target: { value: 'Byter två väggar' } });
+    fireEvent.click(screen.getByText('Spara lagerjustering'));
+    await waitFor(() => expect(mocks.saved).toHaveBeenCalledOnce());
+    expect(mocks.save.mock.calls[0][0].changes).toEqual([
+      { sourceLineId: 'wall', parentSourceLineId: 'tent', quantity: 0 },
+      { sourceLineId: null, parentSourceLineId: 'tent', quantity: 2, itemTypeId: '55555555-5555-4555-8555-555555555555', label: 'Fönstervägg' },
+    ]);
+  });
 });

@@ -15,7 +15,7 @@ export default function WarehouseAdjustmentDialog({ packingId, bookingIds, onSav
   const [bookingId, setBookingId] = useState(bookingIds[0] ?? '');
   const [read, setRead] = useState<AdjustmentRead | null>(null);
   const [quantities, setQuantities] = useState<Record<string, string>>({});
-  const [additions, setAdditions] = useState<Array<{ item: WmsInventoryItemType; quantity: string }>>([]);
+  const [additions, setAdditions] = useState<Array<{ item: WmsInventoryItemType; quantity: string; parentSourceLineId: string | null }>>([]);
   const [reason, setReason] = useState('');
   const [search, setSearch] = useState('');
   const [results, setResults] = useState<WmsInventoryItemType[]>([]);
@@ -54,7 +54,7 @@ export default function WarehouseAdjustmentDialog({ packingId, bookingIds, onSav
         const changes: AdjustmentChange[] = read.projection.lines
           .filter(line => Number(quantities[line.sourceLineId]) !== line.quantity)
           .map(line => ({ sourceLineId: line.sourceLineId, parentSourceLineId: line.parentSourceLineId, quantity: Number(quantities[line.sourceLineId]) }));
-        additions.forEach(({ item, quantity }) => changes.push({ sourceLineId: null, parentSourceLineId: null,
+        additions.forEach(({ item, quantity, parentSourceLineId }) => changes.push({ sourceLineId: null, parentSourceLineId,
           itemTypeId: item.id, label: item.name, quantity: Number(quantity) }));
         if (!changes.length) throw new Error('Ändra minst en rad innan du sparar.');
         if (changes.some(change => change.quantity > 100000 || (change.sourceLineId === null && change.quantity < 1)))
@@ -112,19 +112,24 @@ export default function WarehouseAdjustmentDialog({ packingId, bookingIds, onSav
           {Boolean(read.projection.conflict) && <p role="alert" className="text-sm text-destructive">Lagerordern har en avvikelse som måste lösas innan den ändras.</p>}
           {pending && <p className="text-sm">En tidigare justering väntar på verifiering. Återförsök använder samma justering och skapar inte en ny.</p>}
           <div className="space-y-2">{read.projection.lines.map(line => <label key={line.sourceLineId} className="flex items-center gap-3 text-sm">
-            <span className="flex-1">{line.label}</span><Input aria-label={`Antal ${line.label}`} type="number" min="0" step="1" className="w-24" disabled={!canEdit}
+            <span className="flex-1">{line.label}{line.parentSourceLineId && <span className="block text-xs text-muted-foreground">Tillhör: {read.projection.lines.find(parent => parent.sourceLineId === line.parentSourceLineId)?.label ?? 'Paket'}</span>}</span><Input aria-label={`Antal ${line.label}`} type="number" min="0" step="1" className="w-24" disabled={!canEdit}
               value={quantities[line.sourceLineId] ?? ''} onChange={event => setQuantities(q => ({ ...q, [line.sourceLineId]: event.target.value }))} />
           </label>)}</div>
           <p className="text-xs text-muted-foreground">Sätt antal till 0 för att ta bort en rad. Lägg till ersättningsartikeln nedan för ett produktbyte.</p>
-          {additions.map(({ item, quantity }, i) => <label key={`${item.id}:${i}`} className="flex items-center gap-3 text-sm">
+          {additions.map(({ item, quantity, parentSourceLineId }, i) => <label key={`${item.id}:${i}`} className="flex items-center gap-3 text-sm">
             <span className="flex-1">Ny: {item.name}</span><Input aria-label={`Antal ny ${item.name}`} type="number" min="1" step="1" className="w-24" disabled={!canEdit} value={quantity}
               onChange={event => setAdditions(values => values.map((value, index) => index === i ? { ...value, quantity: event.target.value } : value))} />
+            <select aria-label={`Tillhör paket för ${item.name}`} disabled={!canEdit} value={parentSourceLineId ?? ''}
+              className="max-w-48 rounded-md border p-2" onChange={event => setAdditions(values => values.map((value, index) => index === i ? { ...value, parentSourceLineId: event.target.value || null } : value))}>
+              <option value="">Fristående artikel</option>
+              {read.projection.lines.filter(line => line.packageId !== null && line.packageId !== undefined).map(line => <option key={line.sourceLineId} value={line.sourceLineId}>{line.label}</option>)}
+            </select>
             <Button variant="ghost" disabled={!canEdit} onClick={() => setAdditions(values => values.filter((_, index) => i !== index))}>Ta bort</Button>
           </label>)}
           <div className="flex gap-2"><Input aria-label="Sök artikel" placeholder="Sök artikel eller artikelnummer" disabled={!canEdit} value={search} onChange={e => setSearch(e.target.value)} />
             <Button variant="outline" disabled={!canEdit || search.trim().length < 2} onClick={() => void searchProducts()}>Sök</Button></div>
           <div className="space-y-1">{results.map(item => <Button key={item.id} variant="ghost" className="w-full justify-start" disabled={!canEdit}
-            onClick={() => { setAdditions(values => [...values, { item, quantity: '1' }]); setResults([]); }}>{item.name}{item.sku ? ` · ${item.sku}` : ''}</Button>)}</div>
+            onClick={() => { setAdditions(values => [...values, { item, quantity: '1', parentSourceLineId: null }]); setResults([]); }}>{item.name}{item.sku ? ` · ${item.sku}` : ''}</Button>)}</div>
           <label className="text-sm">Orsak<Textarea aria-label="Orsak till lagerjustering" maxLength={1000} disabled={!canEdit} value={reason} onChange={event => setReason(event.target.value)} /></label>
           <Button disabled={busy || (!pending && (!canEdit || !reason.trim()))} onClick={() => void save()}>{busy ? 'Verifierar…' : pending ? 'Återförsök och verifiera' : 'Spara lagerjustering'}</Button>
         </>}
