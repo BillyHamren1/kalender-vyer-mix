@@ -10,7 +10,7 @@ Deno.serve(createAdjustmentBridge({
     if (!header.startsWith('Bearer ')) throw new Error('unauthorized');
     const { data, error } = await service.auth.getUser(header.slice(7));
     if (error || !data.user) throw new Error('unauthorized');
-    const access = await assertPlanningAccess(service, data.user.id);
+    const access = await assertPlanningAccess({ rpc: async (name, args) => await service.rpc(name, args), from: table => service.from(table) }, data.user.id);
     if (!access.ok) throw new Error('forbidden');
     return { organizationId: access.organizationId, userId: data.user.id, label: data.user.email || data.user.id };
   },

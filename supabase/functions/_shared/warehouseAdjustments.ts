@@ -25,11 +25,13 @@ export interface AdjustmentCommand {
   reason: string; changes: AdjustmentChange[];
 }
 const uuid = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
-const obj = (v: unknown): v is Record<string, any> => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+const integer = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v);
+const dateString = (v: unknown): v is string => typeof v === 'string' && Number.isFinite(Date.parse(v));
+const obj = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 export function parseAdjustmentCommand(value: unknown): AdjustmentCommand {
   if (!obj(value) || !uuid(value.bookingId) || !uuid(value.operationId) ||
-      !Number.isSafeInteger(value.expectedRevision) || value.expectedRevision < 0 ||
-      typeof value.expectedSourceVersion !== 'string' || !Number.isFinite(Date.parse(value.expectedSourceVersion)) ||
+      !integer(value.expectedRevision) || value.expectedRevision < 0 ||
+      typeof value.expectedSourceVersion !== 'string' || !dateString(value.expectedSourceVersion) ||
       typeof value.reason !== 'string' || !value.reason.trim() || value.reason.length > 1000 ||
       !Array.isArray(value.changes) || !value.changes.length || value.changes.length > 100)
     throw new Error('invalid_request');
@@ -38,15 +40,16 @@ export function parseAdjustmentCommand(value: unknown): AdjustmentCommand {
     if (!obj(change) || Object.keys(change).some(k => !['sourceLineId', 'parentSourceLineId', 'quantity', 'itemTypeId', 'label'].includes(k)) ||
         (change.sourceLineId !== null && (typeof change.sourceLineId !== 'string' || !change.sourceLineId || change.sourceLineId.length > 200)) ||
         (change.parentSourceLineId !== null && (typeof change.parentSourceLineId !== 'string' || change.parentSourceLineId.length > 200)) ||
-        !Number.isSafeInteger(change.quantity) || change.quantity < 0 || change.quantity > 100000 ||
+        !integer(change.quantity) || change.quantity < 0 || change.quantity > 100000 ||
         (change.itemTypeId !== undefined && !uuid(change.itemTypeId)) ||
         (change.sourceLineId === null && (!uuid(change.itemTypeId) || change.quantity === 0)) ||
         (change.label !== undefined && (typeof change.label !== 'string' || change.label.length > 300)))
       throw new Error('invalid_request');
-    if (change.sourceLineId && seen.has(change.sourceLineId)) throw new Error('duplicate_line');
-    if (change.sourceLineId) seen.add(change.sourceLineId);
-    return { sourceLineId: change.sourceLineId, parentSourceLineId: change.parentSourceLineId, quantity: change.quantity,
-      ...(change.itemTypeId ? { itemTypeId: change.itemTypeId } : {}), ...(change.label ? { label: change.label } : {}) };
+    const valid = change as unknown as AdjustmentChange;
+    if (valid.sourceLineId && seen.has(valid.sourceLineId)) throw new Error('duplicate_line');
+    if (valid.sourceLineId) seen.add(valid.sourceLineId);
+    return { sourceLineId: valid.sourceLineId, parentSourceLineId: valid.parentSourceLineId, quantity: valid.quantity,
+      ...(valid.itemTypeId ? { itemTypeId: valid.itemTypeId } : {}), ...(valid.label ? { label: valid.label } : {}) };
   });
   return { bookingId: value.bookingId, operationId: value.operationId, expectedRevision: value.expectedRevision,
     expectedSourceVersion: value.expectedSourceVersion, reason: value.reason.trim(), changes };
@@ -57,28 +60,28 @@ export function assertAdjustmentSource(payload: unknown, bookingId: string, orga
       !obj(payload.booking) || payload.booking.id !== bookingId || !uuid(payload.booking.inventory_reservation_id))
     throw new Error('booking_source_unavailable');
   const eligibility = payload.booking.warehouse_adjustment_eligibility;
-  if (!obj(eligibility) || typeof eligibility.eligible !== 'boolean' ||
-      eligibility.sourceVersion !== payload.source_updated_at || !Number.isFinite(Date.parse(eligibility.sourceVersion)) ||
-      !Number.isFinite(Date.parse(eligibility.verifiedAt)) ||
+  if (!obj(eligibility) || eligibility.error !== undefined || typeof eligibility.eligible !== 'boolean' ||
+      eligibility.sourceVersion !== payload.source_updated_at || !dateString(eligibility.sourceVersion) ||
+      !dateString(eligibility.verifiedAt) ||
       (eligibility.eligible && eligibility.basis !== 'final_invoice')) throw new Error('eligibility_unavailable');
-  return { reservationId: payload.booking.inventory_reservation_id as string, eligibility: eligibility as AdjustmentEligibility };
+  return { reservationId: payload.booking.inventory_reservation_id as string, eligibility: eligibility as unknown as AdjustmentEligibility };
 }
 
 export function assertAdjustmentProjection(value: unknown, scope: { bookingId: string; organizationId: string; reservationId: string }): AdjustmentProjection {
   if (!obj(value) || value.schema !== ADJUSTMENT_SCHEMA || value.bookingId !== scope.bookingId ||
       value.organizationId !== scope.organizationId || value.reservationId !== scope.reservationId ||
-      !Number.isSafeInteger(value.revision) || value.revision < 0 ||
-      !Number.isFinite(Date.parse(value.sourceVersion)) || !Array.isArray(value.lines) || value.lines.length > 5000 ||
+      !integer(value.revision) || value.revision < 0 ||
+      !dateString(value.sourceVersion) || !Array.isArray(value.lines) || value.lines.length > 5000 ||
       !Array.isArray(value.history)) throw new Error('invalid_projection');
   for (const line of value.lines) {
     if (!obj(line) || typeof line.sourceLineId !== 'string' || !line.sourceLineId || typeof line.label !== 'string' ||
-        !Number.isSafeInteger(line.quantity) || line.quantity < 0) throw new Error('invalid_projection');
+        !integer(line.quantity) || line.quantity < 0) throw new Error('invalid_projection');
   }
   if (value.operationReceipt != null) {
     const receipt = value.operationReceipt;
     if (!obj(receipt) || receipt.ok !== true || !uuid(receipt.operationId) || receipt.bookingId !== scope.bookingId ||
-        receipt.reservationId !== scope.reservationId || !Number.isSafeInteger(receipt.revision) || receipt.revision < 1)
+        receipt.reservationId !== scope.reservationId || !integer(receipt.revision) || receipt.revision < 1)
       throw new Error('invalid_projection');
   }
-  return value as AdjustmentProjection;
+  return value as unknown as AdjustmentProjection;
 }

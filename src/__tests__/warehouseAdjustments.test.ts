@@ -51,6 +51,20 @@ describe('warehouse adjustment owner bridge', () => {
     const f = fixture(); expect((await f.call({ ...command(), expectedSourceVersion: '2026-12-09T12:00:00Z' })).status).toBe(409);
     expect(f.fetchImpl).not.toHaveBeenCalled();
   });
+  it('rejects unavailable eligibility without disrupting a valid Sales export', async () => {
+    const f = fixture(); const s = source();
+    Object.assign(s.booking.warehouse_adjustment_eligibility, { eligible: false, error: 'eligibility_unavailable' });
+    f.readSource.mockResolvedValue(s);
+    expect((await f.call(command())).status).toBe(502); expect(f.fetchImpl).not.toHaveBeenCalled();
+  });
+  it('requires an explicit matching operation receipt for recovery', async () => {
+    const f = fixture();
+    expect((await f.call({ action: 'projection', bookingId, operationId })).status).toBe(502);
+    f.fetchImpl.mockResolvedValueOnce(Response.json({ ...projection(), operationReceipt: null }));
+    expect((await f.call({ action: 'projection', bookingId, operationId })).status).toBe(200);
+    f.fetchImpl.mockResolvedValueOnce(Response.json({ ...projection(), operationReceipt: { ok: true, bookingId, reservationId, operationId: bookingId, revision: 1 } }));
+    expect((await f.call({ action: 'projection', bookingId, operationId })).status).toBe(502);
+  });
   it('retains the exact operation across retries and validates the receipt', async () => {
     const f = fixture(); f.fetchImpl.mockImplementation(async () => Response.json({ ok: true, bookingId, reservationId, operationId, revision: 2, replayed: true }));
     expect((await f.call(command())).status).toBe(200); expect((await f.call(command())).status).toBe(200);
