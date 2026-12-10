@@ -24,8 +24,8 @@ export function createAdjustmentBridge(deps: AdjustmentBridgeDeps) {
       if (body.operationId !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.operationId))
         return json({ error: 'invalid_request' }, 400);
       const source = assertAdjustmentSource(await deps.readSource(body.bookingId, actor.organizationId), body.bookingId, actor.organizationId);
-      if (command && (!source.eligibility.eligible || source.eligibility.basis !== 'final_invoice'))
-        return json({ error: 'not_eligible', message: 'Bokningen är inte verifierat slutfakturerad.' }, 403);
+      if (command && !source.eligibility.eligible)
+        return json({ error: 'not_eligible', message: 'Bokningen är inte verifierat fullt fakturerad.' }, 403);
       if (command && command.expectedSourceVersion !== source.eligibility.sourceVersion)
         return json({ error: 'stale_source_version', message: 'Bokningen har ändrats. Läs om ordern före en ny justering.' }, 409);
       if (!deps.hmacSecret) return json({ error: 'wms_not_configured' }, 503);

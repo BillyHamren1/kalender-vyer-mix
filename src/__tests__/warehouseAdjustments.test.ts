@@ -6,7 +6,9 @@ const reservationId = '22222222-2222-4222-8222-222222222222';
 const organizationId = '33333333-3333-4333-8333-333333333333';
 const operationId = '44444444-4444-4444-8444-444444444444';
 const version = '2026-12-10T12:00:00Z';
-const eligibility = { eligible: true, basis: 'final_invoice', sourceVersion: version, verifiedAt: version };
+const eligibility = { eligible: true, basis: 'final_invoice', sourceVersion: version, verifiedAt: version,
+  authority: { schema: 'sales-warehouse-eligibility.v1', organizationId, bookingId, sourceVersion: version,
+    evidenceHash: 'a'.repeat(32), invoiceIds: [operationId] } };
 const source = () => ({ found: true, booking_id: bookingId, organization_id: organizationId, source_updated_at: version,
   booking: { id: bookingId, inventory_reservation_id: reservationId, warehouse_adjustment_eligibility: { ...eligibility } } });
 const projection = () => ({ schema: 'warehouse-adjustments.v1', organizationId, bookingId, reservationId, revision: 1,
@@ -50,6 +52,31 @@ describe('warehouse adjustment owner bridge', () => {
   it('refuses stale source without dispatching', async () => {
     const f = fixture(); expect((await f.call({ ...command(), expectedSourceVersion: '2026-12-09T12:00:00Z' })).status).toBe(409);
     expect(f.fetchImpl).not.toHaveBeenCalled();
+  });
+  it('accepts a fully invoiced advance only with fresh scoped Sales authority', async () => {
+    const f = fixture(); const s = source(); s.booking.warehouse_adjustment_eligibility.basis = 'fully_invoiced_advance';
+    f.readSource.mockResolvedValue(s);
+    f.fetchImpl.mockResolvedValueOnce(Response.json({ ok: true, bookingId, reservationId, operationId, revision: 2 }));
+    expect((await f.call(command())).status).toBe(200);
+    const owner = JSON.parse(String(f.fetchImpl.mock.calls[0][1]!.body));
+    expect(owner.eligibility.authority).toEqual(eligibility.authority);
+    expect(owner.eligibility.basis).toBe('fully_invoiced_advance');
+  });
+  it('rejects foreign, missing or unbound invoice authority', async () => {
+    for (const authority of [undefined, { ...eligibility.authority, organizationId: bookingId },
+      { ...eligibility.authority, bookingId: operationId }, { ...eligibility.authority, sourceVersion: 'older' },
+      { ...eligibility.authority, evidenceHash: '' }]) {
+      const f = fixture(); const s = source(); Object.assign(s.booking.warehouse_adjustment_eligibility, { authority });
+      f.readSource.mockResolvedValue(s); expect((await f.call(command())).status).toBe(502); expect(f.fetchImpl).not.toHaveBeenCalled();
+    }
+  });
+  it('requires invoice evidence for advances while retaining canonical final lock semantics', async () => {
+    const f = fixture(); const s = source(); Object.assign(s.booking.warehouse_adjustment_eligibility,
+      { basis: 'fully_invoiced_advance', authority: { ...eligibility.authority, invoiceIds: [] } });
+    f.readSource.mockResolvedValue(s); expect((await f.call(command())).status).toBe(502);
+    s.booking.warehouse_adjustment_eligibility.basis = 'final_invoice';
+    f.fetchImpl.mockResolvedValueOnce(Response.json({ ok: true, bookingId, reservationId, operationId, revision: 2 }));
+    expect((await f.call(command())).status).toBe(200);
   });
   it('rejects unavailable eligibility without disrupting a valid Sales export', async () => {
     const f = fixture(); const s = source();

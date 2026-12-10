@@ -17,7 +17,9 @@ export interface AdjustmentProjection {
   operationReceipt?: { ok: true; operationId: string; bookingId: string; reservationId: string; revision: number } | null;
 }
 export interface AdjustmentEligibility {
-  eligible: boolean; basis: 'final_invoice' | null; sourceVersion: string; verifiedAt: string;
+  eligible: boolean; basis: 'final_invoice' | 'fully_invoiced_advance' | null; sourceVersion: string; verifiedAt: string;
+  authority: { schema: 'sales-warehouse-eligibility.v1'; organizationId: string; bookingId: string;
+    sourceVersion: string; evidenceHash: string; invoiceIds: string[] };
 }
 export interface AdjustmentRead { projection: AdjustmentProjection; eligibility: AdjustmentEligibility }
 export interface AdjustmentCommand {
@@ -63,7 +65,15 @@ export function assertAdjustmentSource(payload: unknown, bookingId: string, orga
   if (!obj(eligibility) || eligibility.error !== undefined || typeof eligibility.eligible !== 'boolean' ||
       eligibility.sourceVersion !== payload.source_updated_at || !dateString(eligibility.sourceVersion) ||
       !dateString(eligibility.verifiedAt) ||
-      (eligibility.eligible && eligibility.basis !== 'final_invoice')) throw new Error('eligibility_unavailable');
+      (eligibility.eligible ? !['final_invoice', 'fully_invoiced_advance'].includes(String(eligibility.basis)) : eligibility.basis !== null))
+    throw new Error('eligibility_unavailable');
+  const authority = eligibility.authority;
+  if (!obj(authority) || authority.schema !== 'sales-warehouse-eligibility.v1' || authority.organizationId !== organizationId ||
+      authority.bookingId !== bookingId || authority.sourceVersion !== eligibility.sourceVersion ||
+      typeof authority.evidenceHash !== 'string' || !/^[a-f0-9]{32}$/.test(authority.evidenceHash) ||
+      !Array.isArray(authority.invoiceIds) || authority.invoiceIds.length > 10000 || !authority.invoiceIds.every(uuid) ||
+      (eligibility.basis === 'fully_invoiced_advance' && authority.invoiceIds.length === 0))
+    throw new Error('eligibility_unavailable');
   return { reservationId: payload.booking.inventory_reservation_id as string, eligibility: eligibility as unknown as AdjustmentEligibility };
 }
 

@@ -98,7 +98,7 @@ export default function WarehouseAdjustmentDialog({ packingId, bookingIds, onSav
     <Dialog open={open} onOpenChange={value => { if (!busy) { setOpen(value); if (!value) generation.current++; } }}>
       <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
         <DialogHeader><DialogTitle>Justera lagerorder</DialogTitle><DialogDescription>
-          Ändra materialet som ska packas för en slutfakturerad bokning. Justeringen sparas med orsak och historik.
+          Ändra materialet som ska packas för en fullt fakturerad bokning, även vid förskottsfakturering. Justeringen sparas med orsak och historik.
         </DialogDescription></DialogHeader>
         {bookingIds.length > 1 && <label className="text-sm">Bokning<select aria-label="Bokning för lagerjustering" disabled={busy || Boolean(pending)} value={bookingId}
           onChange={event => { setBookingId(event.target.value); void load(event.target.value); }} className="w-full rounded-md border p-2">
@@ -108,7 +108,7 @@ export default function WarehouseAdjustmentDialog({ packingId, bookingIds, onSav
         {notice && <p role="status" className="text-sm">{notice}</p>}
         {!read && <Button disabled={busy} variant="outline" onClick={() => void load(bookingId)}>{busy ? 'Läser lagerorder…' : 'Försök läsa igen'}</Button>}
         {read && <>
-          {!read.eligibility.eligible && <p className="text-sm">Den här bokningen är inte verifierat slutfakturerad. Ändra ordern i Sales.</p>}
+          {!read.eligibility.eligible && <p className="text-sm">Den här bokningen är inte verifierat fullt fakturerad. Ändra ordern i Sales.</p>}
           {Boolean(read.projection.conflict) && <p role="alert" className="text-sm text-destructive">Lagerordern har en avvikelse som måste lösas innan den ändras.</p>}
           {pending && <p className="text-sm">En tidigare justering väntar på verifiering. Återförsök använder samma justering och skapar inte en ny.</p>}
           <div className="space-y-2">{read.projection.lines.map(line => <label key={line.sourceLineId} className="flex items-center gap-3 text-sm">
