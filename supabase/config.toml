@@ -247,3 +247,7 @@ verify_jwt = false
 
 [functions.time-staff-auth]
 verify_jwt = false
+
+# Authenticated in-handler through getUser and canonical planning access.
+[functions.warehouse-adjustments]
+verify_jwt = false

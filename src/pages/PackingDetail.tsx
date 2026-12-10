@@ -1,3 +1,4 @@
+import WarehouseAdjustmentDialog from "@/components/packing/WarehouseAdjustmentDialog";
 import { BookingCostsPanel, BookingCostsHeading } from "@/components/project/BookingCostsPanel";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
@@ -637,6 +638,12 @@ const PackingDetail = () => {
               {(booking || isMultiBooking) && (
                 <>
                   <TabsContent value="packlist">
+                    <div className="mb-3 flex justify-end"><WarehouseAdjustmentDialog
+                      key={packingId}
+                      packingId={packingId || ""}
+                      bookingIds={[...new Set([packing.booking_id, ...linkedBookingIds].filter(Boolean))]}
+                      onSaved={() => { refetchAll(); refetchItems(); loadProducts(false); }}
+                    /></div>
                     <div className="rounded-xl border border-border/30 bg-background/60 backdrop-blur-sm p-5">
                       <DesktopChecklistView
                         packingId={packingId || ''}
@@ -701,3 +708,4 @@ const PackingDetail = () => {
 };
 
 export default PackingDetail;
+

@@ -1,5 +1,7 @@
 // @ts-nocheck
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { assertPlanningAccess } from '../_shared/planningAccess.ts'
+import { authorizeWmsCatalogAction } from '../_shared/wmsCatalogAccess.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -33,23 +35,28 @@ Deno.serve(async (req) => {
   const user = userResult?.user
   if (userError || !user) return json({ error: 'unauthorized' }, 401)
 
-  const [{ data: profile }, { data: roleRows }] = await Promise.all([
-    admin.from('profiles').select('organization_id').eq('user_id', user.id).maybeSingle(),
-    admin.from('user_roles').select('role, organization_id').eq('user_id', user.id),
-  ])
-  const organizationId = profile?.organization_id
-  if (!organizationId) return json({ error: 'forbidden' }, 403)
-  const allowed = (roleRows || []).some((row: any) =>
-    row.organization_id === organizationId && (row.role === 'admin' || row.role === 'lager')
-  )
-  if (!allowed) return json({ error: 'forbidden' }, 403)
+  const body = await req.json().catch(() => null)
+  if (!body || typeof body !== 'object') return json({ error: 'invalid_request' }, 400)
+  const action = body.action
+  const access = await authorizeWmsCatalogAction(action, {
+    planning: () => assertPlanningAccess({
+      rpc: async (name, args) => await admin.rpc(name, args), from: table => admin.from(table),
+    }, user.id),
+    writer: async () => {
+      const [profileResult, rolesResult] = await Promise.all([
+        admin.from('profiles').select('organization_id').eq('user_id', user.id).maybeSingle(),
+        admin.from('user_roles').select('role, organization_id').eq('user_id', user.id),
+      ])
+      return { organizationId: profileResult.error || rolesResult.error ? null : profileResult.data?.organization_id ?? null,
+        roles: rolesResult.data }
+    },
+  })
+  if (!access.ok) return json({ error: access.error }, access.status)
+  const organizationId = access.organizationId
 
   const apiKey = Deno.env.get('INVENTORY_PACKABILITY_API_KEY') || ''
   if (!apiKey) return json({ error: 'wms_not_configured' }, 503)
 
-  const body = await req.json().catch(() => null)
-  if (!body || typeof body !== 'object') return json({ error: 'invalid_request' }, 400)
-  const action = body.action
   let method = 'GET'
   let path = '/item-types'
   let upstreamBody: unknown = undefined
@@ -108,3 +115,4 @@ Deno.serve(async (req) => {
   const responseBody = await upstreamResponse.json().catch(() => ({ error: 'invalid_wms_response' }))
   return json(responseBody, upstreamResponse.status)
 })
+
