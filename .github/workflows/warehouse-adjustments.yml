@@ -16,9 +16,9 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npx vitest run src/__tests__/warehouseAdjustments.test.ts src/components/packing/WarehouseAdjustmentDialog.test.tsx
+      - run: npx vitest run src/__tests__/warehouseAdjustments.test.ts src/components/packing/WarehouseAdjustmentDialog.test.tsx src/__tests__/wmsCatalogAccess.test.ts
       - run: npm run build
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
-      - run: deno check --no-lock supabase/functions/warehouse-adjustments/index.ts
+      - run: deno check --no-lock supabase/functions/warehouse-adjustments/index.ts supabase/functions/wms-item-types-admin/index.ts
