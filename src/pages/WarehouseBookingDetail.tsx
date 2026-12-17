@@ -14,12 +14,15 @@ import { usePackingList } from '@/hooks/usePackingList';
 import { PACKING_STATUS_COLORS, PACKING_STATUS_LABELS, type PackingStatus } from '@/types/packing';
 import { cn } from '@/lib/utils';
 import { computePackingProgress } from '@/lib/packing/progress';
+import { fetchPackingListItemsForDesktop } from '@/services/desktopPackingService';
+import { useCurrentOrg } from '@/hooks/useCurrentOrg';
 
 const BOOKING_SELECT = 'id, booking_number, client, title, status, eventdate, rigdaydate, rigdowndate, deliveryaddress, delivery_city, delivery_postal_code, contact_name, contact_phone, contact_email, carry_more_than_10m, ground_nails_allowed, exact_time_needed, exact_time_info, rental_only, internalnotes, rig_start_time, rig_end_time, event_start_time, event_end_time, rigdown_start_time, rigdown_end_time';
 
 const WarehouseBookingDetail = () => {
   const { bookingId } = useParams<{ bookingId: string }>();
   const navigate = useNavigate();
+  const { organizationId, userId } = useCurrentOrg();
 
   const { data: booking, isLoading: bookingLoading } = useQuery({
     queryKey: ['warehouse-booking-detail', bookingId],
@@ -62,12 +65,20 @@ const WarehouseBookingDetail = () => {
   );
 
   const {
-    items,
     integrity,
     integrityError,
-    isLoading: packingListLoading,
     refetchItems,
   } = usePackingList(activePacking?.id || '');
+
+  // The job summary must use the same receipt-backed read as the detail view.
+  const packStatus = useQuery({
+    queryKey: ['warehouse-booking-pack-status', organizationId, userId, activePacking?.id],
+    enabled: Boolean(organizationId && userId && activePacking?.id),
+    queryFn: () => fetchPackingListItemsForDesktop(activePacking!.id),
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+    retry: 1,
+  });
 
   const { data: tasks = [] } = useQuery({
     queryKey: ['packing-tasks', activePacking?.id],
@@ -83,18 +94,13 @@ const WarehouseBookingDetail = () => {
   });
 
   const packingProgress = useMemo(() => {
-    // The list read model calls its product relation `product`; the shared
-    // progress owner expects `booking_products` to identify visual headers.
-    const progress = computePackingProgress(items.map((item) => ({
-      ...item,
-      booking_products: item.product ?? null,
-    })));
-    return {
-      total: progress.total,
-      packed: progress.verified,
-      percent: progress.percentage,
-    };
-  }, [items]);
+    if (!packStatus.data || packStatus.isError) return null;
+    const progress = computePackingProgress(packStatus.data);
+    return { total: progress.total, packed: progress.verified, percent: progress.percentage };
+  }, [packStatus.data, packStatus.isError]);
+  const packStatusText = packingProgress
+    ? `${packingProgress.packed} av ${packingProgress.total} packade · ${packingProgress.percent}% klart`
+    : packStatus.isError ? 'Packstatus kunde inte verifieras mot WMS' : 'Kontrollerar packstatus från WMS…';
 
   const completedTasks = tasks.filter((task) => task.completed).length;
   const isLoading = bookingLoading || packingsLoading;
@@ -207,11 +213,12 @@ const WarehouseBookingDetail = () => {
                   <p className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">Att göra nu</p>
                   <h2 className="text-xl font-bold text-[hsl(var(--heading))] mt-1">Packa {booking.booking_number || booking.title || booking.client}</h2>
                   <p className="text-sm text-muted-foreground mt-1">
-                    {packingListLoading ? 'Kontrollerar packlistan…' : `${packingProgress.packed} av ${packingProgress.total} packade · ${packingProgress.percent}% klart`}
+                    {packStatusText}
                   </p>
-                  <div className="h-2 rounded-full bg-muted overflow-hidden mt-3 max-w-xl">
+                  {packingProgress && <div className="h-2 rounded-full bg-muted overflow-hidden mt-3 max-w-xl">
                     <div className="h-full bg-warehouse transition-all" style={{ width: `${Math.min(100, packingProgress.percent)}%` }} />
-                  </div>
+                  </div>}
+                  {packStatus.isError && <Button variant="outline" size="sm" onClick={() => void packStatus.refetch()}>Försök igen</Button>}
                 </div>
                 <Button size="lg" onClick={() => navigate(`/warehouse/packing/${activePacking.id}`)} className="bg-warehouse hover:bg-warehouse-hover font-bold shrink-0">
                   <Package className="h-5 w-5 mr-2" /> Öppna packlista
@@ -229,7 +236,7 @@ const WarehouseBookingDetail = () => {
               <StatusCard
                 icon={ClipboardCheck}
                 label="Packat"
-                value={packingListLoading ? 'Kontrollerar…' : `${packingProgress.packed}/${packingProgress.total} st · ${packingProgress.percent}%`}
+                value={packingProgress ? `${packingProgress.packed}/${packingProgress.total} st · ${packingProgress.percent}%` : packStatus.isError ? 'Ej verifierad' : 'Kontrollerar…'}
               />
               <StatusCard
                 icon={ShieldCheck}
@@ -249,7 +256,7 @@ const WarehouseBookingDetail = () => {
               integrity={integrity}
               error={integrityError}
               packingStatus={activePacking.status}
-              onRefresh={refetchItems}
+              onRefresh={async () => { await Promise.all([refetchItems(), packStatus.refetch()]); }}
             />
 
           </>
