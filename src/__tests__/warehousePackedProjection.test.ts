@@ -33,3 +33,12 @@ describe('WMS pack status for Planning', () => {
     expect(()=>overlayPackedRows([row('p','w',4)],[{id:'p',wmsLineId:'wrong',packed:0,required:4}])).toThrow();
   });
 });
+
+import { readFileSync } from 'node:fs';
+it('the warehouse booking summary uses the same canonical status reader and reports unavailable evidence', () => {
+  const source = readFileSync('src/pages/WarehouseBookingDetail.tsx', 'utf8');
+  expect(source).toContain('queryFn: () => fetchPackingListItemsForDesktop(activePacking!.id)');
+  expect(source).toContain('if (!packStatus.data || packStatus.isError) return null');
+  expect(source).not.toContain('computePackingProgress(items.map');
+  expect(source).toContain('Ej verifierad');
+});
