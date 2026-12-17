@@ -159,6 +159,9 @@ const DesktopChecklistView: React.FC<DesktopChecklistViewProps> = ({
   const mapScope = useDesktopArticleMapScope();
   const [progress, setProgress] = useState({ total: 0, verified: 0, percentage: 0 });
   const [isLoading, setIsLoading] = useState(true);
+  const [packStatusError, setPackStatusError] = useState(false);
+  const packLoadGeneration = useRef(0);
+  const lastLoadedPacking = useRef<string | null>(null);
   const itemOrderRef = useRef<Record<string, number>>({});
   const [isSigned, setIsSigned] = useState(false);
   const [signedInfo, setSignedInfo] = useState<{ by: string; at: string } | null>(null);
@@ -202,19 +205,23 @@ const DesktopChecklistView: React.FC<DesktopChecklistViewProps> = ({
 
   const loadData = useCallback(
     async (isBackground = false) => {
+      const generation = ++packLoadGeneration.current;
+      const isCurrent = () => generation === packLoadGeneration.current;
       try {
-        if (!isBackground) setIsLoading(true);
+        if (!isBackground || lastLoadedPacking.current !== packingId) setIsLoading(true);
 
         const [packingData, itemsData] = await Promise.all([
           fetchPackingForScanner(packingId),
           fetchPackingListItems(packingId),
         ]);
+        if (!isCurrent()) return;
         setPacking(packingData);
         if (packingData?.signed_by && packingData?.signed_at) {
           setIsSigned(true);
           setSignedInfo({ by: packingData.signed_by, at: packingData.signed_at });
         }
         const parcelsData = await getItemParcels(packingId);
+        if (!isCurrent()) return;
 
         // Group info for multi-booking packings
         const productBookingIds = new Set<string>();
@@ -228,6 +235,7 @@ const DesktopChecklistView: React.FC<DesktopChecklistViewProps> = ({
             .from('bookings')
             .select('id, client, booking_number, eventdate, internalnotes')
             .in('id', Array.from(productBookingIds));
+          if (!isCurrent()) return;
           setBookingGroups(
             (bookings || []).map((b) => ({
               bookingId: b.id,
@@ -255,14 +263,19 @@ const DesktopChecklistView: React.FC<DesktopChecklistViewProps> = ({
             (a, b) => (itemOrderRef.current[a.id] ?? 9999) - (itemOrderRef.current[b.id] ?? 9999),
           );
         }
+        if (!isCurrent()) return;
+        lastLoadedPacking.current = packingId;
+        setPackStatusError(false);
         setItems(finalItems);
         recalcProgress(finalItems);
         setItemParcelMap(parcelsData);
       } catch (err) {
+        if (!isCurrent()) return;
+        setPackStatusError(true);
         console.error('Error loading packing data:', err);
-        if (!isBackground) toast.error('Kunde inte ladda packlista');
+        if (!isBackground) toast.error('Kunde inte verifiera packstatus från WMS');
       } finally {
-        if (!isBackground) setIsLoading(false);
+        if (isCurrent()) setIsLoading(false);
       }
     },
     [packingId, recalcProgress],
@@ -272,6 +285,15 @@ const DesktopChecklistView: React.FC<DesktopChecklistViewProps> = ({
 
   useEffect(() => {
     loadData(false);
+    // Refresh on return to the active packlist, not organization-wide polling.
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void loadData(true);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      ++packLoadGeneration.current;
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [loadData]);
 
 
@@ -621,6 +643,15 @@ const DesktopChecklistView: React.FC<DesktopChecklistViewProps> = ({
     );
   };
 
+  if (!isLoading && packStatusError && lastLoadedPacking.current !== packingId) {
+    return (
+      <div role="alert" className="space-y-3 py-6 text-sm">
+        <p>Aktuell packstatus från WMS kunde inte hämtas. Inga antal har nollställts.</p>
+        <Button variant="outline" size="sm" onClick={() => loadData(false)}>Försök igen</Button>
+      </div>
+    );
+  }
+
   if (isLoading) {
     return (
       <div className="flex items-center justify-center py-12">
@@ -631,6 +662,7 @@ const DesktopChecklistView: React.FC<DesktopChecklistViewProps> = ({
 
   return (
     <div className="space-y-4">
+      {packStatusError && <p role="alert" className="text-sm text-amber-700">WMS är inte tillgängligt. Senast bekräftade packstatus visas.</p>}
       {/* Header */}
       <div className="flex items-center justify-between">
         <h3 className="font-semibold text-lg text-foreground flex items-center gap-2">

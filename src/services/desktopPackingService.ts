@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { PackingWithBooking } from "@/types/packing";
+import { overlayPackedRows } from "../../supabase/functions/_shared/warehousePackedProjection";
 
 // ============================================================================
 // READ-ONLY desktop packing service.
@@ -47,7 +48,17 @@ export const fetchPackingListItemsForDesktop = async (packingId: string) => {
     .order('created_at', { ascending: true });
 
   if (error) throw error;
-  return sortPackingItems(data || []);
+  const rows = data || [];
+  if (!rows.some(row => row.excluded !== true && row.is_packable !== false && row.wms_line_id)) {
+    return sortPackingItems(rows);
+  }
+  const { data: projection, error: projectionError } = await supabase.functions.invoke('warehouse-pack-status', {
+    body: { packingId },
+  });
+  if (projectionError || !projection || projection.error) {
+    throw new Error('Aktuell packstatus från WMS kunde inte hämtas.');
+  }
+  return sortPackingItems(overlayPackedRows(rows, projection.rows));
 };
 
 /**
