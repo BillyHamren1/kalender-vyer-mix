@@ -21,6 +21,7 @@ jobs:
           npx vitest run
           src/__tests__/packingSyncAuth.test.ts
           src/__tests__/wmsPackingListSync.test.ts
+          src/__tests__/warehousePackedProjection.test.ts
           src/__tests__/timeWmsProjection.test.ts
           src/__tests__/timeWmsCallerBinding.test.ts
           src/__tests__/warehouseAssignmentPrecedence.test.ts
@@ -46,7 +47,7 @@ jobs:
         with:
           deno-version: v2.x
       - name: Check live Booking read edge dependencies
-        run: deno check --no-lock supabase/functions/booking-source-read/index.ts
+        run: deno check --no-lock supabase/functions/booking-source-read/index.ts supabase/functions/warehouse-pack-status/index.ts
       - name: Install isolated SQL engine
         run: npm install --prefix /tmp/warehouse-sql --no-save --ignore-scripts @electric-sql/pglite@0.5.8
       - name: Verify cron migration
