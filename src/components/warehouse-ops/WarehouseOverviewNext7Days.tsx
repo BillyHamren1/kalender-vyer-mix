@@ -166,7 +166,7 @@ const WarehouseOverviewNext7Days: React.FC<Props> = ({ data, selectedJobId, onSe
                         <div className="mt-1.5 flex items-center gap-1 min-w-0">
                           <span className={cn("h-2 w-2 rounded-full shrink-0", STATUS_DOT[row.job.status] || "bg-slate-400")} />
                           <span className="text-[9px] font-semibold truncate">
-                            {statusLabel}{row.job.totalItems > 0 && !["completed", "done", "completed_in", "completed_out"].includes(row.job.status) ? ` · ${row.job.percent}%` : ""}
+                            {statusLabel}{row.job.packingStatusUnavailable ? " · Packstatus ej tillgänglig" : row.job.totalItems > 0 && !["completed", "done", "completed_in", "completed_out"].includes(row.job.status) ? ` · ${row.job.percent}%` : ""}
                           </span>
                           {row.job.percent >= 100 && <PackageCheck className="h-3 w-3 text-emerald-600 shrink-0" />}
                           <button

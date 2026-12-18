@@ -1,3 +1,6 @@
+import { overlayWarehousePackingBatch } from '@/services/warehousePackingBatchService';
+import { useCurrentOrg } from '@/hooks/useCurrentOrg';
+import { readAllPages, readInChunks } from '@/lib/warehouse/opsRangeWindow';
 /**
  * useWarehouseCardMeta — READ-ONLY presentationsdata för lagerkalenderns kort.
  *
@@ -16,6 +19,7 @@ export interface WarehousePackingStat {
   status: string | null;
   total: number;
   packed: number;
+  unavailable?: boolean;
 }
 
 export interface WarehouseEventCrew {
@@ -26,27 +30,22 @@ export interface WarehouseEventCrew {
 /** Batch-hämtar packstatus per booking_id. */
 export function useWarehousePackingStats(bookingIds: string[]) {
   const ids = [...new Set(bookingIds.filter(Boolean))].sort();
+  const { organizationId, userId } = useCurrentOrg();
 
   return useQuery({
-    queryKey: ['warehouse-card-packing-stats', ids.join(',')],
-    enabled: ids.length > 0,
+    queryKey: ['warehouse-card-packing-stats', organizationId, userId, ids.join(',')],
+    enabled: ids.length > 0 && !!organizationId && !!userId,
+    refetchOnWindowFocus: 'always',
     staleTime: 30_000,
     select: (d: unknown) => toMap<WarehousePackingStat>(d),
     queryFn: async (): Promise<Map<string, WarehousePackingStat>> => {
       const result = new Map<string, WarehousePackingStat>();
 
-      const { data: packings, error } = await supabase
-        .from('packing_projects')
-        .select('id, booking_id, status')
-        .in('booking_id', ids);
-
-      if (error || !packings?.length) return result;
-
-      const packingIds = packings.map((p) => p.id);
-      const { data: items } = await supabase
-        .from('packing_list_items')
-        .select('packing_id, quantity_to_pack, quantity_packed, excluded, is_packable')
-        .in('packing_id', packingIds);
+      const packings = await readInChunks(ids, chunk => readAllPages((f,t) => supabase.from('packing_projects').select('id,booking_id,status').eq('organization_id', organizationId!).in('booking_id', chunk).order('id').range(f,t)));
+      if (!packings.length) return result;
+      const packingIds = packings.map(p => p.id);
+      const local = await readInChunks(packingIds, chunk => readAllPages((f,t) => supabase.from('packing_list_items').select('id,packing_id,wms_line_id,source_booking_id,quantity_to_pack,quantity_packed,excluded,is_packable').eq('organization_id', organizationId!).in('packing_id', chunk).order('id').range(f,t)));
+      const { items, unavailable } = await overlayWarehousePackingBatch(local);
 
       const agg = new Map<string, { total: number; packed: number }>();
       (items || []).forEach((item) => {
@@ -68,7 +67,8 @@ export function useWarehousePackingStats(bookingIds: string[]) {
           bookingId: p.booking_id,
           status: p.status ?? null,
           total: a.total,
-          packed: a.packed,
+          packed: unavailable.has(p.id) ? 0 : a.packed,
+          unavailable: unavailable.has(p.id),
         });
       });
 

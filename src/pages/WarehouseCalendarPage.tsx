@@ -220,7 +220,7 @@ const WarehouseCalendarPage = () => {
             ...props,
             bookingTitle: bookingTitle || props.bookingTitle,
             packedLabel:
-              stat && stat.total > 0 ? stat.packed + ' / ' + stat.total + ' klara' : undefined,
+              stat?.unavailable ? 'Packstatus ej tillgänglig' : stat && stat.total > 0 ? stat.packed + ' / ' + stat.total + ' klara' : undefined,
             crewLabel,
             crewFullLabel: crew?.fullNames.join(', ') || undefined,
             crewCount: crew?.fullNames.length || 0,

@@ -246,7 +246,7 @@ const WarehouseOps = () => {
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
                       <span className="text-[10px] uppercase tracking-wide font-bold text-muted-foreground">Packstatus</span>
-                      <span className="font-bold tabular-nums">{selectedJob.verifiedItems}/{selectedJob.totalItems} · {selectedJob.percent}%</span>
+                      <span className="font-bold tabular-nums">{selectedJob.packingStatusUnavailable ? "Packstatus ej tillgänglig" : `${selectedJob.verifiedItems}/${selectedJob.totalItems} · ${selectedJob.percent}%`}</span>
                     </div>
                     <div className="h-2 rounded-full bg-muted overflow-hidden">
                       <div className="h-full rounded-full bg-warehouse transition-[width]" style={{ width: `${Math.min(100, selectedJob.percent)}%` }} />

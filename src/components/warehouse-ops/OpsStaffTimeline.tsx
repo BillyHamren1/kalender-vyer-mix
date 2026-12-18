@@ -22,7 +22,7 @@ interface StaffEntry {
   shiftEnd: number | null; // mins from HOUR_START (null = pågår)
   shiftHours: number;
   scanBuckets: number[]; // intensitet per 15-min slot (HOURS_TOTAL*4 buckets)
-  jobsTouched: { name: string; percent: number }[];
+  jobsTouched: { name: string; percent: number | null }[];
   status: "active" | "idle" | "warn" | "off";
   lastScanMinsAgo: number | null;
 }
@@ -101,7 +101,7 @@ const OpsStaffTimeline = ({ anchorDate, shifts, scans, jobs }: Props) => {
       if (job && !entry.jobsTouched.find((j) => j.name === (job.bookingNumber || job.name))) {
         entry.jobsTouched.push({
           name: job.bookingNumber || job.name,
-          percent: job.percent,
+          percent: job.packingStatusUnavailable ? null : job.percent,
         });
       }
     }
@@ -265,7 +265,7 @@ const OpsStaffTimeline = ({ anchorDate, shifts, scans, jobs }: Props) => {
                     ? "Inga scans"
                     : e.jobsTouched
                         .slice(0, 2)
-                        .map((j) => `${j.name} (${j.percent}%)`)
+                        .map((j) => `${j.name} (${j.percent === null ? "–" : `${j.percent}%`})`)
                         .join(" → ")}
                 </div>
               </div>

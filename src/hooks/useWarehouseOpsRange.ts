@@ -1,3 +1,4 @@
+import { overlayWarehousePackingBatch } from '@/services/warehousePackingBatchService';
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { computePackingProgress } from "@/lib/packing/progress";
@@ -55,6 +56,7 @@ export interface OpsJob {
   totalItems: number;
   verifiedItems: number;
   percent: number;
+  packingStatusUnavailable?: boolean;
   /** Planerad/tilldelad lagerpersonal för jobbets dagar i valt intervall. */
   assignedStaff: OpsAssignedStaff[];
   /** Personer som faktiskt har scannat på packningen nyligen. */
@@ -166,7 +168,7 @@ export function useWarehouseOpsRange(anchorDate: Date, mode: OpsMode) {
     enabled: !!organizationId && !!userId && changeSync.state !== "unknown",
     staleTime: deltaReady ? Infinity : 5 * 60_000,
     gcTime: 30 * 60_000,
-    refetchOnWindowFocus: false,
+    refetchOnWindowFocus: "always",
     placeholderData: (prev) => prev,
     retry: 1,
     queryFn: () => fetchOpsRange(organizationId!, anchorDate, mode),
@@ -174,7 +176,7 @@ export function useWarehouseOpsRange(anchorDate: Date, mode: OpsMode) {
   // Manuell uppdatering = hämta bara ändringar när flödet finns; annars full omläsning.
   const deltaRefetch = (async () => {
     await changeSync.catchUp();
-    return query;
+    return query.refetch();
   }) as unknown as typeof query.refetch;
   return { ...query, refetch: deltaReady ? deltaRefetch : query.refetch, syncState: changeSync.state };
 }
@@ -246,10 +248,10 @@ export async function fetchOpsRange(
       const since7d = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString();
 
       // 2–4. Rader, scans och planerad personal parallellt, utan radtak.
-      const [items, plannedAssignments, lagerBookings] = await Promise.all([
+      const [localItems, plannedAssignments, lagerBookings] = await Promise.all([
         readInChunks(ids, (chunk) => readAllPages<any>((f, t) =>
           supabase.from("packing_list_items")
-            .select("id,packing_id,excluded,is_packable,quantity_to_pack,quantity_packed,booking_product_id,booking_products(id,parent_product_id)")
+            .select("id,packing_id,wms_line_id,source_booking_id,excluded,is_packable,quantity_to_pack,quantity_packed,booking_product_id,booking_products(id,parent_product_id)")
             .in("packing_id", chunk).order("id").range(f, t))),
         readInChunks(ids, (chunk) => readAllPages<any>((f, t) =>
           supabase.from("warehouse_assignments")
@@ -262,6 +264,7 @@ export async function fetchOpsRange(
         readAllPages<any>((f, t) =>
           supabase.from("bookings").select("id").eq("organization_id", orgId).eq("is_internal", true).order("id").range(f, t)),
       ]);
+      const { items, unavailable } = await overlayWarehousePackingBatch(localItems);
       const itemToProject = new Map<string, string>();
       for (const it of items) itemToProject.set(it.id, it.packing_id);
 
@@ -386,8 +389,9 @@ export async function fetchOpsRange(
           signedAt: p.signed_at,
           signedByName,
           totalItems: progress.total,
-          verifiedItems: progress.verified,
-          percent: progress.percentage,
+          verifiedItems: unavailable.has(p.id) ? 0 : progress.verified,
+          percent: unavailable.has(p.id) ? 0 : progress.percentage,
+          packingStatusUnavailable: unavailable.has(p.id),
           workers,
           lastActivityAt,
           lastScanAt: lastWorkerActivity,

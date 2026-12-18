@@ -168,7 +168,7 @@ const OpsJobBookingSheet: React.FC<Props> = ({ job, open, onOpenChange }) => {
               <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Packning</div>
               <div className="flex items-center justify-between">
                 <span>Kontrollerat</span>
-                <span className="font-bold tabular-nums">{job?.verifiedItems ?? 0}/{job?.totalItems ?? 0} · {job?.percent ?? 0}%</span>
+                <span className="font-bold tabular-nums">{!job || job.packingStatusUnavailable ? "Packstatus ej tillgänglig" : `${job.verifiedItems}/${job.totalItems} · ${job.percent}%`}</span>
               </div>
               <div className="h-1.5 rounded-full bg-muted overflow-hidden">
                 <div className="h-full rounded-full bg-warehouse" style={{ width: `${Math.min(100, job?.percent ?? 0)}%` }} />

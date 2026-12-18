@@ -1,3 +1,4 @@
+import { parseBatchPackingIds, packingScopes, fetchPackedBatch, packBatchReceipts, BATCH_MAX } from '../_shared/warehousePackedBatch.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { buildTimeWmsProjectionRequest, fetchTimeWmsProjection } from '../_shared/timeWmsProjection.ts';
 import { matchPackedRows, parsePackedProjection } from '../_shared/warehousePackedProjection.ts';
@@ -25,6 +26,46 @@ Deno.serve(async req => {
     const { data: auth, error: authError } = await db.auth.getUser();
     if (authError || !auth.user) return json({ error: 'unauthorized' }, 401);
     const body = await req.json().catch(() => null);
+    if (body && typeof body === 'object' && 'packingIds' in body) {
+      const ids = parseBatchPackingIds(body);
+      if (!ids) return json({ error: 'invalid_packings' }, 400);
+      const { data: packings, error } = await db.from('packing_projects').select('id,organization_id,booking_id').in('id', ids);
+      if (error || !packings || packings.length !== ids.length || new Set(packings.map(p => p.organization_id)).size !== 1 || !packings[0].organization_id) return json({ error: 'packing_not_found' }, 404);
+      const org = packings[0].organization_id;
+      // Pagination avoids a silent PostgREST 1000-row cap. Reads remain RLS scoped.
+      const all = async (fetchPage: (from: number, to: number) => PromiseLike<{ data: any[] | null; error: unknown }>) => {
+        const out: any[] = [];
+        for (let from = 0; from < 20000; from += 1000) {
+          const page = await fetchPage(from, from + 999);
+          if (page.error || !page.data) throw new Error('local_projection_unavailable');
+          out.push(...page.data);
+          if (page.data.length < 1000) return out;
+        }
+        throw new Error('local_projection_cap');
+      };
+      const [links, local] = await Promise.all([
+        all((f,t) => db.from('packing_project_bookings').select('packing_id,booking_id').eq('organization_id', org).in('packing_id', ids).order('packing_id').order('booking_id').range(f,t)),
+        all((f,t) => db.from('packing_list_items').select('id,packing_id,wms_line_id,source_booking_id,excluded,is_packable').eq('organization_id', org).in('packing_id', ids).or('excluded.is.null,excluded.eq.false').not('wms_line_id', 'is', null).order('id').range(f,t)),
+      ]);
+      const scopes = packingScopes(packings, links, local);
+      const bookingIds = [...new Set(scopes.flatMap(scope => scope.bookingIds || []))];
+      // Recheck the actual linked bookings against caller RLS, not only the packings.
+      if (bookingIds.length > 100) return json({ error: 'booking_scope_cap' }, 503);
+      const visible = new Set<string>();
+      for (let i=0; i<bookingIds.length; i+=100) {
+        const chunk = bookingIds.slice(i,i+100);
+        const { data: bookings, error } = await db.from('bookings').select('id').eq('organization_id', org).in('id', chunk);
+        if (error || !bookings) throw new Error('booking_scope_unavailable');
+        bookings.forEach(b => visible.add(b.id));
+      }
+      const allowed = bookingIds.filter(id => visible.has(id));
+      const results = new Map();
+      for (let i=0; i<allowed.length; i+=BATCH_MAX) {
+        const batch = await fetchPackedBatch(org, allowed.slice(i,i+BATCH_MAX), Deno.env.get('PLANNING_WMS_HMAC_SECRET') || '');
+        batch.forEach((value,key) => results.set(key,value));
+      }
+      return json({ results: packBatchReceipts(scopes, results) });
+    }
     const packingId = body?.packingId;
     if (typeof packingId !== 'string' || !uuid.test(packingId)) return json({ error: 'invalid_packing' }, 400);
     const { data: packing, error: packingError } = await db.from('packing_projects')
