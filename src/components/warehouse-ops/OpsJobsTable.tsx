@@ -113,8 +113,8 @@ const JobRow = ({ job, onClick }: { job: OpsJob; onClick: () => void }) => {
       </div>
 
       <div className="hidden md:flex items-center gap-2 min-w-0">
-        <Progress value={job.percent} className="h-1.5 flex-1" />
-        <span className="text-xs text-muted-foreground w-10 text-right">{job.percent}%</span>
+        <Progress title={job.packingStatusUnavailable ? "Packstatus ej tillgänglig" : undefined} value={job.percent} className="h-1.5 flex-1" />
+        <span className="text-xs text-muted-foreground w-10 text-right">{job.packingStatusUnavailable ? "–" : `${job.percent}%`}</span>
       </div>
 
       <div className="hidden md:flex items-center gap-1 -space-x-1.5">

@@ -218,7 +218,7 @@ const JobCard = ({ job, onClick }: { job: OpsJob; onClick: () => void }) => {
           </div>
         </div>
         <div className="text-right shrink-0">
-          <div className="text-xs font-bold tabular-nums">{job.percent}%</div>
+          <div className="text-xs font-bold tabular-nums">{job.packingStatusUnavailable ? "–" : `${job.percent}%`}</div>
           {job.anchorDate && (
             <div className="text-[10px] text-muted-foreground tabular-nums">
               {format(parseISO(job.anchorDate), "EEE d MMM", { locale: sv })}
