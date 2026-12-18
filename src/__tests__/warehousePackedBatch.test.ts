@@ -29,6 +29,12 @@ describe('batch pack status',()=>{
    const result=await overlayWarehousePackingBatch(rows,async()=>({data:{results:[{packingId:pack,status:'ready',rows:[]}]},error:null}));
    expect(result.unavailable.has(pack)).toBe(true);
  });
+ it('does not discard a valid booking if another projection is malformed',async()=>{
+   const mock=vi.fn(async()=>new Response(JSON.stringify({schema:BATCH_SCHEMA,organizationId:org,results:[{bookingId:booking,status:'ready',projection},{bookingId:second,status:'ready',projection:{...projection,bookingId:second,lines:[{kind:'line',reservationLineId:'bad',packedQuantity:-1,requiredQuantity:1}]}}]})));
+   const result=await fetchPackedBatch(org,[booking,second],'test-secret',mock);
+   expect(result.get(booking)?.lines.size).toBe(7);
+   expect(result.get(second)).toBeNull();
+ });
  it('bounds batch transport and does not request legacy-only items',async()=>{
    const all=Array.from({length:42},(_,i)=>({...rows[0],id:id(400+i),packing_id:id(200+i)}));
    const legacy={...rows[0],id:id(999),packing_id:id(998),wms_line_id:null};

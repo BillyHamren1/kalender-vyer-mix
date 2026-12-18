@@ -61,8 +61,10 @@ Deno.serve(async req => {
       const allowed = bookingIds.filter(id => visible.has(id));
       const results = new Map();
       for (let i=0; i<allowed.length; i+=BATCH_MAX) {
-        const batch = await fetchPackedBatch(org, allowed.slice(i,i+BATCH_MAX), Deno.env.get('PLANNING_WMS_HMAC_SECRET') || '');
-        batch.forEach((value,key) => results.set(key,value));
+        try {
+          const batch = await fetchPackedBatch(org, allowed.slice(i,i+BATCH_MAX), Deno.env.get('PLANNING_WMS_HMAC_SECRET') || '');
+          batch.forEach((value,key) => results.set(key,value));
+        } catch { /* only this bounded booking batch is unavailable */ }
       }
       return json({ results: packBatchReceipts(scopes, results) });
     }

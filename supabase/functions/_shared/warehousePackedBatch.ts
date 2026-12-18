@@ -32,7 +32,8 @@ export async function fetchPackedBatch(org: string, ids: string[], secret: strin
   const results = new Map<string, ReturnType<typeof parsePackedProjection> | null>();
   for (const result of body.results) {
     if (!ids.includes(result.bookingId) || results.has(result.bookingId)) throw new Error('wms_batch_scope_mismatch');
-    results.set(result.bookingId, result.status === 'ready' ? parsePackedProjection(result.projection, result.bookingId) : null);
+    try { results.set(result.bookingId, result.status === 'ready' ? parsePackedProjection(result.projection, result.bookingId) : null); }
+    catch { results.set(result.bookingId, null); }
   }
   return results;
 }
