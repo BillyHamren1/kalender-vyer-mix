@@ -22,6 +22,11 @@ jobs:
           src/__tests__/packingSyncAuth.test.ts
           src/__tests__/wmsPackingListSync.test.ts
           src/__tests__/warehousePackedProjection.test.ts
+          src/__tests__/warehousePackedBatch.test.ts
+          src/test/wmsChangefeed.test.ts
+          src/test/warehouseOpsRangeWindow.test.ts
+          src/test/inventoryWmsChangefeed.test.ts
+          src/test/inventoryWmsChangeSync.integration.test.tsx
           src/__tests__/timeWmsProjection.test.ts
           src/__tests__/timeWmsCallerBinding.test.ts
           src/__tests__/warehouseAssignmentPrecedence.test.ts
