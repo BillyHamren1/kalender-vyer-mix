@@ -1,3 +1,4 @@
+import { parseInventoryChangeRequest, forwardInventoryChanges } from '../_shared/warehouseInventoryChangefeed.ts';
 import { parseBatchPackingIds, packingScopes, fetchPackedBatch, packBatchReceipts, BATCH_MAX } from '../_shared/warehousePackedBatch.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { buildTimeWmsProjectionRequest, fetchTimeWmsProjection } from '../_shared/timeWmsProjection.ts';
@@ -26,6 +27,23 @@ Deno.serve(async req => {
     const { data: auth, error: authError } = await db.auth.getUser();
     if (authError || !auth.user) return json({ error: 'unauthorized' }, 401);
     const body = await req.json().catch(() => null);
+    if (body && typeof body === 'object' && 'changeFeed' in body) {
+      const input = Object.keys(body).length === 1 ? parseInventoryChangeRequest(body.changeFeed) : null;
+      if (!input) return json({ error: 'invalid_changefeed' }, 400);
+      // Same tenant resolver as the existing authenticated Planning journal.
+      // Organization is never supplied by the browser or a mutable body field.
+      const { data: org, error: orgError } = await db.rpc('get_user_organization_id', { _user_id: auth.user.id });
+      if (orgError || typeof org !== 'string' || !uuid.test(org)) return json({ error: 'forbidden' }, 403);
+      const upstream = await forwardInventoryChanges(org, input, Deno.env.get('PLANNING_WMS_HMAC_SECRET') || '', req.signal);
+      if (!upstream.ok) return json({ error: 'wms_changefeed_unavailable' }, 503);
+      if (input.mode === 'page') {
+        const page = await upstream.json();
+        if (page.organizationId !== org) return json({ error: 'wms_changefeed_scope_mismatch' }, 502);
+        return json(page);
+      }
+      if (!upstream.body || !upstream.headers.get('content-type')?.startsWith('text/event-stream')) return json({ error: 'wms_changefeed_unavailable' }, 503);
+      return new Response(upstream.body, { headers: { ...cors, 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' } });
+    }
     if (body && typeof body === 'object' && 'packingIds' in body) {
       const ids = parseBatchPackingIds(body);
       if (!ids) return json({ error: 'invalid_packings' }, 400);

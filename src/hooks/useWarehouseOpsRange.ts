@@ -1,3 +1,4 @@
+import { useInventoryWmsChangeSync } from '@/hooks/useInventoryWmsChangeSync';
 import { overlayWarehousePackingBatch } from '@/services/warehousePackingBatchService';
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -150,6 +151,7 @@ export function useWarehouseOpsRange(anchorDate: Date, mode: OpsMode) {
   // Varaktig deltasynk (ändringsflöde). Fallback till signal+omläsning om flödet saknas.
   const changeSync = useWmsChangeSync(organizationId, userId);
   const deltaReady = changeSync.state === "ready";
+  const inventoryReady = useInventoryWmsChangeSync(organizationId, userId);
   // Realtime-signal (debouncad) invaliderar bara denna organisations nycklar.
   // Ingen polling: cachen återanvänds vid återbesök och fokus.
   useRealtimeInvalidation({
@@ -169,7 +171,8 @@ export function useWarehouseOpsRange(anchorDate: Date, mode: OpsMode) {
     enabled: !!organizationId && !!userId && changeSync.state !== "unknown",
     staleTime: deltaReady ? Infinity : 5 * 60_000,
     gcTime: 30 * 60_000,
-    refetchOnWindowFocus: "always",
+    refetchOnWindowFocus: inventoryReady && deltaReady ? false : "always",
+    refetchOnReconnect: !(inventoryReady && deltaReady),
     placeholderData: (prev) => prev,
     retry: 1,
     queryFn: () => fetchOpsRange(organizationId!, anchorDate, mode),
@@ -262,7 +265,7 @@ export async function fetchOpsRange(
           console.warn("[warehouse-ops-range] could not load warehouse_assignments", err);
           return [] as any[];
         }),
-        readAllPages<any>((f, t) =>
+        onlyPackingIds ? Promise.resolve([] as any[]) : readAllPages<any>((f, t) =>
           supabase.from("bookings").select("id").eq("organization_id", orgId).eq("is_internal", true).order("id").range(f, t)),
       ]);
       const { items, unavailable } = await overlayWarehousePackingBatch(localItems);

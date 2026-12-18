@@ -1,6 +1,8 @@
-import { overlayWarehousePackingBatch } from '@/services/warehousePackingBatchService';
+import { useWmsChangeSync } from '@/hooks/useWmsChangeSync';
+import { fetchWarehousePackingStats, type WarehousePackingStat } from '@/services/warehousePackingStats';
+export type { WarehousePackingStat } from '@/services/warehousePackingStats';
+import { useInventoryWmsChangeSync } from '@/hooks/useInventoryWmsChangeSync';
 import { useCurrentOrg } from '@/hooks/useCurrentOrg';
-import { readAllPages, readInChunks } from '@/lib/warehouse/opsRangeWindow';
 /**
  * useWarehouseCardMeta — READ-ONLY presentationsdata för lagerkalenderns kort.
  *
@@ -14,14 +16,6 @@ import { supabase } from '@/integrations/supabase/client';
 import { toMap } from '@/lib/query/mapCache';
 import { uniqueChannelName } from '@/lib/realtime/channelName';
 
-export interface WarehousePackingStat {
-  bookingId: string;
-  status: string | null;
-  total: number;
-  packed: number;
-  unavailable?: boolean;
-}
-
 export interface WarehouseEventCrew {
   shortNames: string[];
   fullNames: string[];
@@ -31,49 +25,18 @@ export interface WarehouseEventCrew {
 export function useWarehousePackingStats(bookingIds: string[]) {
   const ids = [...new Set(bookingIds.filter(Boolean))].sort();
   const { organizationId, userId } = useCurrentOrg();
+  const inventoryReady = useInventoryWmsChangeSync(organizationId, userId);
+  const localFeed = useWmsChangeSync(organizationId, userId);
+  const deltaReady = inventoryReady && localFeed.state === 'ready';
 
   return useQuery({
     queryKey: ['warehouse-card-packing-stats', organizationId, userId, ids.join(',')],
-    enabled: ids.length > 0 && !!organizationId && !!userId,
-    refetchOnWindowFocus: 'always',
-    staleTime: 30_000,
+    enabled: ids.length > 0 && !!organizationId && !!userId && localFeed.state !== 'unknown',
+    refetchOnWindowFocus: deltaReady ? false : 'always',
+    refetchOnReconnect: !deltaReady,
+    staleTime: deltaReady ? Infinity : 30_000,
     select: (d: unknown) => toMap<WarehousePackingStat>(d),
-    queryFn: async (): Promise<Map<string, WarehousePackingStat>> => {
-      const result = new Map<string, WarehousePackingStat>();
-
-      const packings = await readInChunks(ids, chunk => readAllPages((f,t) => supabase.from('packing_projects').select('id,booking_id,status').eq('organization_id', organizationId!).in('booking_id', chunk).order('id').range(f,t)));
-      if (!packings.length) return result;
-      const packingIds = packings.map(p => p.id);
-      const local = await readInChunks(packingIds, chunk => readAllPages((f,t) => supabase.from('packing_list_items').select('id,packing_id,wms_line_id,source_booking_id,quantity_to_pack,quantity_packed,excluded,is_packable').eq('organization_id', organizationId!).in('packing_id', chunk).order('id').range(f,t)));
-      const { items, unavailable } = await overlayWarehousePackingBatch(local);
-
-      const agg = new Map<string, { total: number; packed: number }>();
-      (items || []).forEach((item) => {
-        // Canonical: excluded !== true && is_packable !== false
-        if (item.excluded === true || item.is_packable === false) return;
-
-        const entry = agg.get(item.packing_id) || { total: 0, packed: 0 };
-        const toPack = Number(item.quantity_to_pack || 0);
-        const packed = Math.min(Number(item.quantity_packed || 0), toPack);
-        entry.total += toPack;
-        entry.packed += packed;
-        agg.set(item.packing_id, entry);
-      });
-
-      packings.forEach((p) => {
-        const a = agg.get(p.id) || { total: 0, packed: 0 };
-        if (!p.booking_id) return;
-        result.set(p.booking_id, {
-          bookingId: p.booking_id,
-          status: p.status ?? null,
-          total: a.total,
-          packed: unavailable.has(p.id) ? 0 : a.packed,
-          unavailable: unavailable.has(p.id),
-        });
-      });
-
-      return result;
-    },
+    queryFn: () => fetchWarehousePackingStats(organizationId!, ids),
   });
 }
 
