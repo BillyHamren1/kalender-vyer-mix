@@ -57,6 +57,7 @@ export interface OpsJob {
   verifiedItems: number;
   percent: number;
   packingStatusUnavailable?: boolean;
+  packingStatusFromWms?: boolean;
   /** Planerad/tilldelad lagerpersonal för jobbets dagar i valt intervall. */
   assignedStaff: OpsAssignedStaff[];
   /** Personer som faktiskt har scannat på packningen nyligen. */
@@ -392,6 +393,7 @@ export async function fetchOpsRange(
           verifiedItems: unavailable.has(p.id) ? 0 : progress.verified,
           percent: unavailable.has(p.id) ? 0 : progress.percentage,
           packingStatusUnavailable: unavailable.has(p.id),
+          packingStatusFromWms: projItems.some(it => it.excluded !== true && it.is_packable !== false && !!it.wms_line_id),
           workers,
           lastActivityAt,
           lastScanAt: lastWorkerActivity,
@@ -563,8 +565,8 @@ export function computeAttention(
       id: `late-${j.id}`,
       level: isOverdue ? "critical" : "warning",
       title: `${j.bookingNumber || j.name} — UT ${isOverdue ? "försenad" : "idag"}`,
-      detail: `${j.percent}% packat${
-        minsSince < Infinity ? ` · senast scan ${minutesAgo(minsSince)}` : " · ingen har scannat än"
+      detail: j.packingStatusUnavailable ? "Packstatus ej tillgänglig" : `${j.percent}% packat${
+        minsSince < Infinity ? ` · senast scan ${minutesAgo(minsSince)}` : j.packingStatusFromWms ? " · WMS-kvittens" : " · ingen har scannat än"
       }`,
       jobId: j.packingId,
     });

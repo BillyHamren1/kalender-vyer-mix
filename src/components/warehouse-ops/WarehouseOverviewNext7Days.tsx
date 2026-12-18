@@ -135,7 +135,7 @@ const WarehouseOverviewNext7Days: React.FC<Props> = ({ data, selectedJobId, onSe
                     </div>
                   ) : dayRows.map((row) => {
                     const staff = staffLabel(row);
-                    const statusLabel = STATUS_LABELS[row.job.status] || row.job.status.replace(/_/g, " ");
+                    const statusLabel = row.job.direction === "out" && row.job.packingStatusFromWms && !row.job.packingStatusUnavailable && ["planning", "in_progress"].includes(row.job.status) && row.job.percent > 0 ? (row.job.percent >= 100 ? "Packad" : "Packas") : STATUS_LABELS[row.job.status] || row.job.status.replace(/_/g, " ");
                     const title = row.job.bookingNumber || row.job.name;
                     const secondary = row.job.bookingNumber && row.job.name !== row.job.bookingNumber ? row.job.name : row.job.client;
                     const time = rowTime(row);
